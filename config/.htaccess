@@ -1,0 +1,5 @@
+# Deny all direct HTTP access to config files.
+# These are server-side only — db credentials, constants, etc.
+
+Order Allow,Deny
+Deny from all

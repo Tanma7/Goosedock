@@ -1,0 +1,25 @@
+# Config files (sensitive — never push)
+/config/db.php
+/config/config.php
+
+# Uploads folder (user files)
+/uploads/
+
+# Environment files
+.env
+.env.local
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# IDE files
+.vscode/
+.idea/
+
+# PHP logs
+*.log
+error_log
+
+# Node modules (if any)
+node_modules/

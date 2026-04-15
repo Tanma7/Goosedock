@@ -1,0 +1,144 @@
+/* ============================================================
+   GooseDock — Shared Dashboard Layout (Client & Agency)
+   ============================================================ */
+
+.dash-layout { display: flex; min-height: 100vh; }
+
+/* ── Sidebar ─────────────────────────────────────────────── */
+.dash-sidebar {
+  width: 230px; flex-shrink: 0;
+  background: var(--navy); display: flex; flex-direction: column;
+  position: sticky; top: 0; height: 100vh; overflow-y: auto;
+}
+.dash-sidebar .brand { padding: 18px 22px; border-bottom: 1px solid rgba(255,255,255,.1); }
+.dash-sidebar .brand h2 { color: #fff; font-size: 1.05rem; margin: 0; }
+.dash-sidebar .brand span { color: var(--gold); }
+.dash-sidebar .brand small { color: rgba(255,255,255,.45); font-size:.72rem; display:block; margin-top:2px; }
+
+.dash-sidebar nav { flex: 1; padding: 12px 0; }
+.dash-sidebar nav .nav-section {
+  padding: 10px 22px 3px; color: rgba(255,255,255,.3);
+  font-size: .68rem; text-transform: uppercase; letter-spacing: 1px;
+}
+.dash-sidebar nav a {
+  display: flex; align-items: center; gap: 9px;
+  padding: 10px 22px; color: rgba(255,255,255,.72); font-size: .875rem;
+  text-decoration: none; transition: all .18s; border-left: 3px solid transparent;
+}
+.dash-sidebar nav a:hover, .dash-sidebar nav a.active {
+  background: rgba(255,255,255,.07); color: #fff;
+  border-left-color: var(--gold); text-decoration: none;
+}
+.dash-sidebar .sidebar-foot {
+  padding: 14px 22px; border-top: 1px solid rgba(255,255,255,.1); font-size:.82rem;
+}
+.dash-sidebar .sidebar-foot a { color: rgba(255,255,255,.55); text-decoration:none; }
+.dash-sidebar .sidebar-foot a:hover { color:#fff; }
+
+/* ── Main area ───────────────────────────────────────────── */
+.dash-main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+
+.dash-topbar {
+  background: #fff; padding: 13px 28px;
+  display: flex; justify-content: space-between; align-items: center;
+  border-bottom: 1px solid var(--border);
+  position: sticky; top: 0; z-index: 40;
+}
+.dash-topbar h1 { font-size: 1.1rem; color: var(--navy); margin: 0; }
+.topbar-right { display: flex; align-items: center; gap: 14px; }
+.notif-bell { position: relative; cursor: pointer; font-size: 1.1rem; color: var(--muted); }
+.notif-dot {
+  position: absolute; top: -3px; right: -4px;
+  width: 9px; height: 9px; border-radius: 50%; background: var(--danger);
+}
+.user-chip {
+  display: flex; align-items: center; gap: 8px; font-size: .85rem; color: var(--text);
+}
+.avatar-sm {
+  width: 32px; height: 32px; border-radius: 50%;
+  background: var(--navy); color: #fff;
+  display: flex; align-items: center; justify-content: center;
+  font-weight: 700; font-size: .85rem;
+}
+.plan-chip {
+  font-size:.7rem; padding: 2px 8px; border-radius:20px; font-weight:700;
+  background: var(--gold); color: var(--navy);
+}
+.plan-chip.normal { background: var(--border); color: var(--muted); }
+
+.dash-content { padding: 26px 28px; flex: 1; }
+
+/* ── Welcome banner ──────────────────────────────────────── */
+.welcome-banner {
+  background: linear-gradient(135deg, var(--navy), #1a4a7a);
+  border-radius: var(--radius); padding: 22px 28px;
+  color: #fff; margin-bottom: 24px;
+  display: flex; justify-content: space-between; align-items: center; gap: 16px;
+}
+.welcome-banner h2 { font-size: 1.2rem; margin-bottom: 4px; }
+.welcome-banner p  { opacity: .8; font-size: .9rem; margin: 0; }
+
+/* ── Upgrade banner ──────────────────────────────────────── */
+.upgrade-banner {
+  background: linear-gradient(135deg, #8a6c00, #c9a84c);
+  border-radius: var(--radius); padding: 16px 22px;
+  color: var(--navy); margin-bottom: 24px;
+  display: flex; justify-content: space-between; align-items: center; gap: 16px;
+}
+.upgrade-banner p { margin: 0; font-weight: 600; font-size: .9rem; }
+
+/* ── Section heading ─────────────────────────────────────── */
+.section-head {
+  display: flex; justify-content: space-between; align-items: center;
+  margin-bottom: 14px;
+}
+.section-head h3 { font-size: 1rem; color: var(--navy); margin: 0; }
+
+/* ── Limit bar ───────────────────────────────────────────── */
+.limit-bar-wrap { background: #fff; border-radius: var(--radius); padding: 16px 20px;
+                  box-shadow: var(--shadow); margin-bottom: 22px; }
+.limit-bar-wrap .lb-label { font-size:.82rem; color:var(--muted); margin-bottom:6px;
+                             display:flex; justify-content:space-between; }
+.limit-bar-wrap .lb-label strong { color: var(--navy); }
+
+/* ── Tender / Bid cards ──────────────────────────────────── */
+.t-card {
+  background: #fff; border: 1px solid var(--border); border-radius: var(--radius);
+  padding: 18px 20px; margin-bottom: 12px;
+  display: flex; justify-content: space-between; align-items: flex-start; gap: 14px;
+  transition: box-shadow .2s;
+}
+.t-card:hover { box-shadow: var(--shadow-lg); }
+.t-card-left .tc-title { font-size: .95rem; font-weight: 700; color: var(--navy); margin-bottom: 5px; }
+.t-card-left .tc-meta  { font-size: .8rem; color: var(--muted); display:flex; flex-wrap:wrap; gap: 10px; }
+.t-card-left .tc-meta span { display:flex; align-items:center; gap:3px; }
+.t-card-right { text-align: right; flex-shrink: 0; }
+.t-card-right .tc-budget { font-size: 1rem; font-weight: 700; color: var(--gold); margin-bottom: 8px; }
+
+/* ── Step form ───────────────────────────────────────────── */
+.step-wrap { max-width: 680px; }
+.step-nav { display:flex; gap:0; margin-bottom:28px; counter-reset: step; }
+.step-item {
+  flex:1; text-align:center; padding:10px 8px; border-bottom:3px solid var(--border);
+  font-size:.82rem; color:var(--muted); position:relative;
+}
+.step-item.active { color:var(--navy); border-color:var(--navy); font-weight:700; }
+.step-item.done   { color:var(--success); border-color:var(--success); }
+
+/* ── Filter tabs ─────────────────────────────────────────── */
+.filter-tabs { display:flex; gap:0; border-bottom:2px solid var(--border); margin-bottom:20px; flex-wrap:wrap; }
+.filter-tabs a {
+  padding:9px 20px; font-size:.875rem; color:var(--muted); text-decoration:none;
+  border-bottom:3px solid transparent; position:relative; bottom:-2px; font-weight:600;
+}
+.filter-tabs a:hover { color:var(--navy); text-decoration:none; }
+.filter-tabs a.active { color:var(--navy); border-color:var(--navy); }
+.filter-tabs a .count { background:var(--border); border-radius:20px; padding:1px 7px;
+                        font-size:.72rem; margin-left:4px; }
+.filter-tabs a.active .count { background:var(--navy); color:#fff; }
+
+/* responsive sidebar */
+@media(max-width:700px){
+  .dash-sidebar { display:none; }
+  .dash-content { padding: 16px; }
+}
