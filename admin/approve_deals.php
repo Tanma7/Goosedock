@@ -1,313 +1,230 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/../config/auth.php';
-require_once __DIR__ . '/../config/mailer.php';
+require_once __DIR__ . '/../config/commissions.php';
 requireRole('admin');
-
 $db = getDB();
+$activeNav = 'deals';
 
-function triggerReveal(int $dealId, array $deal, PDO $db): void {
-    $db->prepare("UPDATE accepted_deals SET revealed_at=NOW() WHERE id=?")->execute([$dealId]);
-    $client = $db->prepare("SELECT u.*,c.company_name,c.contact_person,c.gst_no FROM users u JOIN clients c ON c.user_id=u.id WHERE u.id=?");
-    $client->execute([$deal['client_id']]); $client = $client->fetch();
-    $agency = $db->prepare("SELECT u.*,a.agency_name,a.license_no,a.city FROM users u JOIN agencies a ON a.user_id=u.id WHERE u.id=?");
-    $agency->execute([$deal['agency_id']]); $agency = $agency->fetch();
-    $link = APP_URL . '/payment_confirmation.php?tender_id=' . $deal['tender_id'];
-    $db->prepare("INSERT INTO notifications (user_id,message,type,link) VALUES (?,'Identity revealed! Contact details for your deal are now available.','identity_revealed',?)")->execute([$deal['client_id'], $link]);
-    $db->prepare("INSERT INTO notifications (user_id,message,type,link) VALUES (?,'Identity revealed! Contact details for your deal are now available.','identity_revealed',?)")->execute([$deal['agency_id'], $link]);
-    $esc = fn(string $v) => htmlspecialchars($v, ENT_QUOTES, 'UTF-8');
-    sendMail($client['email'], 'Identity Revealed — Meet Your Security Agency!',
-        "<p>Hi {$esc($client['name'])}, both commissions have been received.</p>
-         <table><tr><td>Agency</td><td><strong>{$esc($agency['agency_name'])}</strong></td></tr>
-         <tr><td>Contact</td><td>{$esc($agency['name'])}</td></tr>
-         <tr><td>Email</td><td>{$esc($agency['email'])}</td></tr>
-         <tr><td>Phone</td><td>{$esc($agency['phone'])}</td></tr>
-         <tr><td>PSARA</td><td>{$esc($agency['license_no'])}</td></tr></table>"
-    );
-    sendMail($agency['email'], 'Identity Revealed — Meet Your Client!',
-        "<p>Hi {$esc($agency['name'])}, both commissions have been received.</p>
-         <table><tr><td>Company</td><td><strong>{$esc($client['company_name'])}</strong></td></tr>
-         <tr><td>Contact</td><td>{$esc($client['contact_person'])}</td></tr>
-         <tr><td>Email</td><td>{$esc($client['email'])}</td></tr>
-         <tr><td>Phone</td><td>{$esc($client['phone'])}</td></tr>
-         <tr><td>GST</td><td>{$esc($client['gst_no'])}</td></tr></table>"
-    );
-}
-
+// POST actions
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     verifyCsrf();
-    $action = $_POST['action'] ?? '';
     $dealId = (int)($_POST['deal_id'] ?? 0);
-
-    if ($dealId) {
-        $deal = $db->prepare("SELECT d.*,t.title,t.client_id,b.quoted_price,b.agency_id FROM accepted_deals d JOIN tenders t ON t.id=d.tender_id JOIN bids b ON b.id=d.bid_id WHERE d.id=?");
-        $deal->execute([$dealId]); $deal = $deal->fetch();
-
-        if ($deal) {
-            if ($action === 'approve_deal') {
-                $db->prepare("UPDATE accepted_deals SET admin_approved=1 WHERE id=?")->execute([$dealId]);
-                $db->prepare("INSERT INTO audit_log (admin_id,action,target_type,target_id,ip_address) VALUES (?,'approve_deal','deal',?,?)")->execute([currentUserId(), $dealId, $_SERVER['REMOTE_ADDR']]);
-                $comms = $db->prepare("SELECT * FROM commissions WHERE deal_id=?"); $comms->execute([$dealId]); $comms = $comms->fetchAll();
-                $titleEsc = htmlspecialchars($deal['title'], ENT_QUOTES, 'UTF-8');
-                foreach ($comms as $c) {
-                    $u = $db->prepare("SELECT email,name FROM users WHERE id=?"); $u->execute([$c['payer_id']]); $u = $u->fetch();
-                    $notifMsg = 'Your deal for "' . $deal['title'] . '" is approved. Commission of ₹' . number_format($c['amount']) . ' is due.';
-                    $db->prepare("INSERT INTO notifications (user_id,message,type,link) VALUES (?,?,?,?)")->execute([$c['payer_id'], $notifMsg, 'payment_due', APP_URL.'/payment_confirmation.php?tender_id='.$deal['tender_id']]);
-                    $uNameEsc = htmlspecialchars($u['name'], ENT_QUOTES, 'UTF-8');
-                    sendMail($u['email'], 'Deal Approved — Commission Payment Required',
-                        "<p>Hi {$uNameEsc},</p><p>Your deal for <strong>{$titleEsc}</strong> is approved.</p>
-                         <p><strong>Commission Due:</strong> ₹" . number_format($c['amount']) . " ({$c['rate_pct']}%)</p>
-                         <p>UPI: " . ADMIN_UPI . " &nbsp;|&nbsp; WhatsApp: " . ADMIN_WHATSAPP . " &nbsp;|&nbsp; Email: " . ADMIN_EMAIL . "</p>"
-                    );
-                }
-                setFlash('success', "Deal #{$dealId} approved. Both parties notified.");
-
-            } elseif ($action === 'confirm_client_paid') {
-                $db->prepare("UPDATE accepted_deals SET client_paid=1 WHERE id=?")->execute([$dealId]);
-                $db->prepare("UPDATE commissions SET status='paid',paid_at=NOW() WHERE deal_id=? AND payer_type='client'")->execute([$dealId]);
-                $db->prepare("INSERT INTO audit_log (admin_id,action,target_type,target_id,ip_address) VALUES (?,'confirm_client_payment','deal',?,?)")->execute([currentUserId(), $dealId, $_SERVER['REMOTE_ADDR']]);
-                $db->prepare("INSERT INTO notifications (user_id,message,type) VALUES (?,'Your commission payment has been confirmed.','payment_due')")->execute([$deal['client_id']]);
-                $ap = $db->prepare("SELECT agency_paid FROM accepted_deals WHERE id=?"); $ap->execute([$dealId]); $agencyPaid = (bool)$ap->fetchColumn();
-                if ($agencyPaid) triggerReveal($dealId, $deal, $db);
-                else $db->prepare("INSERT INTO notifications (user_id,message,type) VALUES (?,'The client has paid. Waiting for your payment to reveal identities.','other_party_paid')")->execute([$deal['agency_id']]);
-                setFlash('success', "Client payment confirmed for Deal #{$dealId}.");
-
-            } elseif ($action === 'confirm_agency_paid') {
-                $db->prepare("UPDATE accepted_deals SET agency_paid=1 WHERE id=?")->execute([$dealId]);
-                $db->prepare("UPDATE commissions SET status='paid',paid_at=NOW() WHERE deal_id=? AND payer_type='agency'")->execute([$dealId]);
-                $db->prepare("INSERT INTO audit_log (admin_id,action,target_type,target_id,ip_address) VALUES (?,'confirm_agency_payment','deal',?,?)")->execute([currentUserId(), $dealId, $_SERVER['REMOTE_ADDR']]);
-                $db->prepare("INSERT INTO notifications (user_id,message,type) VALUES (?,'Your commission payment has been confirmed.','payment_due')")->execute([$deal['agency_id']]);
-                $cp = $db->prepare("SELECT client_paid FROM accepted_deals WHERE id=?"); $cp->execute([$dealId]); $clientPaid = (bool)$cp->fetchColumn();
-                if ($clientPaid) triggerReveal($dealId, $deal, $db);
-                else $db->prepare("INSERT INTO notifications (user_id,message,type) VALUES (?,'The agency has paid. Waiting for your payment to reveal identities.','other_party_paid')")->execute([$deal['client_id']]);
-                setFlash('success', "Agency payment confirmed for Deal #{$dealId}.");
-            }
+    $action = $_POST['action'] ?? '';
+    try {
+        if ($action === 'start_work') {
+            $start = $_POST['start_date'] ?? date('Y-m-d');
+            if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $start)) throw new RuntimeException('Invalid start date.');
+            startDealWork($db, $dealId, $start, (int)currentUserId());
+            setFlash('success', 'Work started — commission billing has begun.');
+        } elseif ($action === 'stop_deal') {
+            markDealEnded($db, $dealId, (int)currentUserId());
+            setFlash('success', 'Deal marked completed — no further commissions will generate.');
         }
+    } catch (Throwable $e) {
+        setFlash('danger', $e->getMessage());
     }
-    header('Location: approve_deals.php'); exit;
+    redirect('admin/approve_deals.php');
 }
 
+// Catch up any due commissions, then list deals
+generateDueCommissions($db);
 $deals = $db->query(
-    "SELECT d.*,t.title,b.quoted_price,
-            cu.name AS c_name,cu.email AS c_email,
-            au.name AS a_name,au.email AS a_email,
-            cc.amount AS c_comm,ac.amount AS a_comm,
-            cc.rate_pct AS c_rate,ac.rate_pct AS a_rate
+    "SELECT d.id, d.deal_status, d.work_start_date, d.rate_pct, d.created_at,
+            t.public_id AS tender_pid, t.title, t.tender_type, t.duration_months,
+            b.quoted_price, b.public_id AS bid_pid,
+            au.name AS agency_name, cu.name AS client_name,
+            (SELECT COUNT(*) FROM commissions c WHERE c.deal_id=d.id) AS comm_count,
+            (SELECT COALESCE(SUM(amount),0) FROM commissions c WHERE c.deal_id=d.id) AS comm_total
      FROM accepted_deals d
      JOIN tenders t ON t.id=d.tender_id
-     JOIN bids    b ON b.id=d.bid_id
-     JOIN users  cu ON cu.id=d.client_id
-     JOIN users  au ON au.id=d.agency_id
-     LEFT JOIN commissions cc ON cc.deal_id=d.id AND cc.payer_type='client'
-     LEFT JOIN commissions ac ON ac.deal_id=d.id AND ac.payer_type='agency'
-     ORDER BY d.admin_approved ASC, d.created_at DESC"
-)->fetchAll();
-
-$flash     = getFlash();
-$activeNav = 'approve_deals';
+     JOIN bids   b ON b.id=d.bid_id
+     JOIN users au ON au.id=d.agency_id
+     JOIN users cu ON cu.id=d.client_id
+     ORDER BY FIELD(d.deal_status,'accepted','running','ended'), d.created_at DESC"
+)->fetchAll(PDO::FETCH_ASSOC);
+$flash = getFlash();
 ?>
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Deal Approvals — SecureBid Admin</title>
-  <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js"></script>
-  <link rel="stylesheet" href="<?= APP_URL ?>/assets/css/style.css">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Deal Management — Admin · GooseDock</title>
+<link rel="icon" type="image/png" href="<?= APP_URL ?>/assets/img/favicon-32.png"><link rel="icon" type="image/png" sizes="32x32" href="<?= APP_URL ?>/assets/img/favicon-32.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800;900&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+<script src="<?= APP_URL ?>/assets/js/lucide.min.js"></script>
+<link rel="stylesheet" href="<?= APP_URL ?>/assets/css/gd-theme.css">
+<?php require_once __DIR__ . '/includes/directory_css.php'; ?>
+<style>
+  .deal-start-form{display:flex;align-items:center;gap:5px;flex-wrap:nowrap}
+  .deal-start-form input[type="date"]{
+    height:26px;padding:0 6px;border:1px solid rgba(44,106,84,.35);background:#FAF9F5;
+    font-family:'Inter',sans-serif;font-size:.72rem;color:#1a1414;outline:none;
+    flex-shrink:0;min-width:0;width:130px;
+  }
+  .deal-start-form input[type="date"]:focus{border-color:#2c6a54;background:#fff}
+  .deal-start-btn{
+    height:26px;padding:0 10px;background:#2c6a54;color:#FAF9F5;border:none;cursor:pointer;
+    font-family:'Plus Jakarta Sans',sans-serif;font-size:.6rem;font-weight:900;letter-spacing:.7px;
+    text-transform:uppercase;white-space:nowrap;transition:background .15s;flex-shrink:0;
+  }
+  .deal-start-btn:hover{background:#1f5742}
+  .deal-stop-btn{
+    height:26px;padding:0 10px;background:rgba(220,38,38,.08);color:#dc2626;
+    border:1px solid rgba(220,38,38,.35);cursor:pointer;
+    font-family:'Plus Jakarta Sans',sans-serif;font-size:.6rem;font-weight:900;letter-spacing:.7px;
+    text-transform:uppercase;white-space:nowrap;transition:all .15s;
+  }
+  .deal-stop-btn:hover{background:#dc2626;color:#fff;border-color:#dc2626}
+  .pill.running{background:rgba(44,106,84,.12);color:#2c6a54;border:1px solid rgba(44,106,84,.35)}
+  .pill.ended{background:rgba(107,107,107,.1);color:#6b6b6b;border:1px solid rgba(107,107,107,.25)}
+  .comm-cell{font-family:'Plus Jakarta Sans',sans-serif;font-size:.72rem;font-weight:700;color:#2c6a54}
+  .comm-sub{font-size:.65rem;color:rgba(26,20,20,.5);font-weight:500;margin-top:1px}
+  .type-badge{display:inline-block;padding:2px 7px;font-family:'Plus Jakarta Sans',sans-serif;font-size:.58rem;font-weight:800;letter-spacing:.5px;text-transform:uppercase;border-radius:3px}
+  .type-badge.permanent{background:rgba(44,106,84,.1);color:#2c6a54;border:1px solid rgba(44,106,84,.25)}
+  .type-badge.temporary{background:rgba(192,101,74,.12);color:#c0654a;border:1px solid rgba(192,101,74,.3)}
+</style>
 </head>
 <body>
-
 <div class="app-shell">
-
-  <?php include __DIR__ . '/includes/sidebar.php'; ?>
-
+  <?php require_once __DIR__ . '/includes/sidebar.php'; ?>
   <div class="main-content">
+    <div class="dir-wrap">
 
-    <header class="topbar">
-      <div class="topbar-left">
-        <button class="topbar-toggle" id="sidebarToggle" aria-label="Toggle menu">
-          <i data-lucide="menu" style="width:20px;height:20px;"></i>
-        </button>
-        <div>
-          <div class="topbar-title">Deal Approvals</div>
-          <div class="topbar-sub"><?= count($deals) ?> deal<?= count($deals) !== 1 ? 's' : '' ?> total</div>
-        </div>
-      </div>
-    </header>
+      <?php
+      $totalDeals    = count($deals);
+      $acceptedCount = count(array_filter($deals, fn($d) => $d['deal_status'] === 'accepted'));
+      $runningCount  = count(array_filter($deals, fn($d) => $d['deal_status'] === 'running'));
+      $endedCount    = count(array_filter($deals, fn($d) => $d['deal_status'] === 'ended'));
+      dirTopbar(
+        'Deal Management',
+        $totalDeals . ' deal' . ($totalDeals !== 1 ? 's' : '') . ' · start work, stop/complete, track commissions',
+        '<span class="dir-count"><i data-lucide="handshake" style="width:11px;height:11px"></i> ' . $acceptedCount . ' pending &nbsp;·&nbsp; ' . $runningCount . ' running</span>'
+      );
+      ?>
 
-    <div class="page-content">
+      <div class="dir-body">
 
       <?php if ($flash): ?>
-      <div class="alert alert-<?= e($flash['type']) ?>" data-auto-dismiss="5000" style="margin-bottom:var(--space-6);">
-        <i data-lucide="<?= $flash['type'] === 'success' ? 'check-circle-2' : 'alert-circle' ?>" style="width:16px;height:16px;flex-shrink:0;"></i>
+      <div style="padding:10px 14px;margin-bottom:14px;background:<?= $flash['type']==='success'?'rgba(44,106,84,.08)':'rgba(220,38,38,.08)' ?>;border-left:3px solid <?= $flash['type']==='success'?'#2c6a54':'#dc2626' ?>;color:<?= $flash['type']==='success'?'#2c6a54':'#991b1b' ?>;font-size:.86rem;font-weight:500">
         <?= e($flash['message']) ?>
       </div>
       <?php endif; ?>
 
-      <?php if (empty($deals)): ?>
-      <div class="empty-state">
-        <div class="empty-icon">
-          <i data-lucide="handshake" style="width:28px;height:28px;"></i>
-        </div>
-        <div class="empty-title">No deals yet</div>
-        <div class="empty-desc">Deals appear when clients accept bids.</div>
+      <div class="dir-stat-row">
+        <div class="dir-stat coral"><strong><?= $acceptedCount ?></strong><span>Awaiting Start</span></div>
+        <div class="dir-stat"><strong><?= $runningCount ?></strong><span>Running</span></div>
+        <div class="dir-stat ink"><strong><?= $endedCount ?></strong><span>Completed</span></div>
+        <div class="dir-stat"><strong><?= $totalDeals ?></strong><span>Total Deals</span></div>
       </div>
 
-      <?php else: foreach ($deals as $d):
-        $revealed = !empty($d['revealed_at']);
-        $bothPaid = $d['client_paid'] && $d['agency_paid'];
-
-        if ($revealed)             { $statusClass = 'success'; $statusLabel = 'Identities Revealed'; $statusIcon = 'eye'; }
-        elseif ($bothPaid)         { $statusClass = 'info';    $statusLabel = 'Both Paid';           $statusIcon = 'check-circle-2'; }
-        elseif ($d['admin_approved']) { $statusClass = 'warning'; $statusLabel = 'Awaiting Payments'; $statusIcon = 'hourglass'; }
-        else                       { $statusClass = 'danger';  $statusLabel = 'Needs Approval';     $statusIcon = 'alert-triangle'; }
-      ?>
-      <div style="background:white;border:1px solid var(--gray-200);border-radius:var(--radius-xl);overflow:hidden;margin-bottom:var(--space-4);">
-
-        <!-- Header -->
-        <div style="padding:var(--space-4) var(--space-5);background:var(--gray-50);border-bottom:1px solid var(--gray-200);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:var(--space-3);">
-          <div style="display:flex;align-items:center;gap:var(--space-3);flex-wrap:wrap;">
-            <i data-lucide="handshake" style="width:16px;height:16px;color:var(--accent);flex-shrink:0;"></i>
-            <span style="font-size:var(--text-base);font-weight:700;color:var(--gray-900);"><?= e($d['title']) ?></span>
-            <span class="badge badge-<?= $statusClass ?>" style="display:inline-flex;align-items:center;gap:4px;">
-              <i data-lucide="<?= $statusIcon ?>" style="width:11px;height:11px;"></i>
-              <?= $statusLabel ?>
-            </span>
-          </div>
-          <div style="font-size:var(--text-xs);color:var(--gray-400);white-space:nowrap;">
-            Deal #<?= $d['id'] ?> &middot;
-            <strong style="color:var(--accent);font-family:var(--font-mono);">&#8377;<?= number_format((float)$d['quoted_price']) ?></strong>
-          </div>
+      <div class="dir-table">
+        <?php if (!$deals): ?>
+          <div class="dir-empty"><i data-lucide="handshake"></i><h3>No deals yet</h3><p style="font-size:.82rem;margin:4px 0 0">Deals appear here once a client accepts a bid.</p></div>
+        <?php else: ?>
+        <div class="dir-table-scroll">
+        <table class="dir-rows grid">
+          <thead><tr>
+            <th>Deal</th>
+            <th>Tender</th>
+            <th>Type</th>
+            <th>Agency</th>
+            <th>Client</th>
+            <th>Contract Value</th>
+            <th>Status</th>
+            <th>Start Date</th>
+            <th>Commissions</th>
+            <th>Actions</th>
+          </tr></thead>
+          <tbody>
+            <?php foreach ($deals as $r): ?>
+            <tr>
+              <td>
+                <span class="pid">#<?= (int)$r['id'] ?></span>
+                <div class="dim" style="margin-top:3px;font-size:.65rem"><?= date('d M Y', strtotime($r['created_at'])) ?></div>
+              </td>
+              <td>
+                <span class="row-name" style="font-size:.78rem"><?= e($r['title']) ?></span>
+                <div class="row-sub"><span class="pid"><?= e($r['tender_pid']) ?></span></div>
+              </td>
+              <td>
+                <?php $ttype = $r['tender_type'] ?? 'permanent'; ?>
+                <span class="type-badge <?= e($ttype) ?>"><?= e(ucfirst($ttype)) ?></span>
+                <?php if ($r['duration_months']): ?>
+                  <div class="dim" style="margin-top:2px;font-size:.62rem"><?= (int)$r['duration_months'] ?> mo</div>
+                <?php endif; ?>
+              </td>
+              <td>
+                <span class="row-name" style="font-size:.78rem"><?= e($r['agency_name']) ?></span>
+              </td>
+              <td>
+                <span class="row-name" style="font-size:.78rem"><?= e($r['client_name']) ?></span>
+              </td>
+              <td>
+                <span class="amt">₹<?= number_format((float)$r['quoted_price'], 0) ?></span>
+                <?php if ($r['rate_pct']): ?>
+                  <div class="dim" style="margin-top:2px;font-size:.62rem"><?= number_format((float)$r['rate_pct'], 1) ?>% comm rate</div>
+                <?php endif; ?>
+              </td>
+              <td>
+                <?php $st = $r['deal_status']; ?>
+                <span class="pill <?= e($st) ?>"><?= e(ucfirst($st)) ?></span>
+              </td>
+              <td>
+                <?php if ($r['work_start_date']): ?>
+                  <span style="font-size:.78rem;font-weight:600;color:#2c6a54"><?= date('d M Y', strtotime($r['work_start_date'])) ?></span>
+                <?php else: ?>
+                  <span class="dim">—</span>
+                <?php endif; ?>
+              </td>
+              <td class="comm-cell">
+                <?php if ((int)$r['comm_count'] > 0): ?>
+                  <?= (int)$r['comm_count'] ?> charge<?= (int)$r['comm_count'] !== 1 ? 's' : '' ?>
+                  <div class="comm-sub">₹<?= number_format((float)$r['comm_total'], 2) ?></div>
+                <?php else: ?>
+                  <span class="dim">—</span>
+                <?php endif; ?>
+              </td>
+              <td onclick="event.stopPropagation()" style="white-space:nowrap;min-width:180px">
+                <?php if ($st === 'accepted'): ?>
+                  <form method="POST" class="deal-start-form">
+                    <?= csrfField() ?>
+                    <input type="hidden" name="action" value="start_work">
+                    <input type="hidden" name="deal_id" value="<?= (int)$r['id'] ?>">
+                    <input type="date" name="start_date" value="<?= date('Y-m-d') ?>" required>
+                    <button type="submit" class="deal-start-btn"
+                      onclick="return confirm('Start work on this deal? Commission billing will begin from the selected date.')">
+                      Start Work
+                    </button>
+                  </form>
+                <?php elseif ($st === 'running'): ?>
+                  <form method="POST" style="display:inline">
+                    <?= csrfField() ?>
+                    <input type="hidden" name="action" value="stop_deal">
+                    <input type="hidden" name="deal_id" value="<?= (int)$r['id'] ?>">
+                    <button type="submit" class="deal-stop-btn"
+                      onclick="return confirm('Mark this deal as completed? No further commissions will be generated.')">
+                      Stop / Complete
+                    </button>
+                  </form>
+                <?php else: ?>
+                  <span class="dim">—</span>
+                <?php endif; ?>
+              </td>
+            </tr>
+            <?php endforeach; ?>
+          </tbody>
+        </table>
         </div>
-
-        <!-- Parties grid -->
-        <div style="padding:var(--space-5);display:grid;grid-template-columns:1fr 1fr;gap:var(--space-4);">
-
-          <!-- Client box -->
-          <div style="background:var(--gray-50);border:1px solid var(--gray-200);border-radius:var(--radius-lg);padding:var(--space-4);">
-            <div style="font-size:var(--text-xs);text-transform:uppercase;letter-spacing:.05em;color:var(--gray-400);margin-bottom:var(--space-3);display:flex;align-items:center;gap:var(--space-2);">
-              <i data-lucide="building-2" style="width:13px;height:13px;"></i> Client
-            </div>
-            <div style="font-weight:600;font-size:var(--text-sm);color:var(--gray-900);padding:var(--space-2) 0;border-bottom:1px solid var(--gray-200);">
-              <?= $revealed ? e($d['c_name']) : 'Anonymous Client' ?>
-            </div>
-            <?php if ($revealed): ?>
-            <div style="font-size:var(--text-xs);color:var(--gray-400);padding:var(--space-2) 0;border-bottom:1px solid var(--gray-200);"><?= e($d['c_email']) ?></div>
-            <?php endif; ?>
-            <div style="display:flex;justify-content:space-between;align-items:center;padding:var(--space-2) 0;border-bottom:1px solid var(--gray-200);font-size:var(--text-sm);">
-              <span style="color:var(--gray-500);">Commission</span>
-              <strong style="font-family:var(--font-mono);">&#8377;<?= number_format((float)$d['c_comm']) ?> (<?= $d['c_rate'] ?>%)</strong>
-            </div>
-            <div style="display:flex;justify-content:space-between;align-items:center;padding:var(--space-2) 0;font-size:var(--text-sm);">
-              <span style="color:var(--gray-500);">Payment</span>
-              <?php if ($d['client_paid']): ?>
-              <span style="display:inline-flex;align-items:center;gap:4px;color:var(--success);font-weight:600;font-size:var(--text-xs);">
-                <i data-lucide="check-circle-2" style="width:13px;height:13px;"></i> Paid
-              </span>
-              <?php else: ?>
-              <span style="display:inline-flex;align-items:center;gap:4px;color:var(--danger);font-weight:600;font-size:var(--text-xs);">
-                <i data-lucide="x-circle" style="width:13px;height:13px;"></i> Unpaid
-              </span>
-              <?php endif; ?>
-            </div>
-          </div>
-
-          <!-- Agency box -->
-          <div style="background:var(--gray-50);border:1px solid var(--gray-200);border-radius:var(--radius-lg);padding:var(--space-4);">
-            <div style="font-size:var(--text-xs);text-transform:uppercase;letter-spacing:.05em;color:var(--gray-400);margin-bottom:var(--space-3);display:flex;align-items:center;gap:var(--space-2);">
-              <i data-lucide="shield" style="width:13px;height:13px;"></i> Agency
-            </div>
-            <div style="font-weight:600;font-size:var(--text-sm);color:var(--gray-900);padding:var(--space-2) 0;border-bottom:1px solid var(--gray-200);">
-              <?= $revealed ? e($d['a_name']) : 'Anonymous Agency' ?>
-            </div>
-            <?php if ($revealed): ?>
-            <div style="font-size:var(--text-xs);color:var(--gray-400);padding:var(--space-2) 0;border-bottom:1px solid var(--gray-200);"><?= e($d['a_email']) ?></div>
-            <?php endif; ?>
-            <div style="display:flex;justify-content:space-between;align-items:center;padding:var(--space-2) 0;border-bottom:1px solid var(--gray-200);font-size:var(--text-sm);">
-              <span style="color:var(--gray-500);">Commission</span>
-              <strong style="font-family:var(--font-mono);">&#8377;<?= number_format((float)$d['a_comm']) ?> (<?= $d['a_rate'] ?>%)</strong>
-            </div>
-            <div style="display:flex;justify-content:space-between;align-items:center;padding:var(--space-2) 0;font-size:var(--text-sm);">
-              <span style="color:var(--gray-500);">Payment</span>
-              <?php if ($d['agency_paid']): ?>
-              <span style="display:inline-flex;align-items:center;gap:4px;color:var(--success);font-weight:600;font-size:var(--text-xs);">
-                <i data-lucide="check-circle-2" style="width:13px;height:13px;"></i> Paid
-              </span>
-              <?php else: ?>
-              <span style="display:inline-flex;align-items:center;gap:4px;color:var(--danger);font-weight:600;font-size:var(--text-xs);">
-                <i data-lucide="x-circle" style="width:13px;height:13px;"></i> Unpaid
-              </span>
-              <?php endif; ?>
-            </div>
-          </div>
-
-        </div>
-
-        <!-- Actions -->
-        <div style="padding:var(--space-4) var(--space-5);border-top:1px solid var(--gray-200);background:var(--gray-50);display:flex;gap:var(--space-3);flex-wrap:wrap;align-items:center;">
-          <?php if (!$d['admin_approved']): ?>
-          <form method="POST" action="approve_deals.php"
-                onsubmit="return confirm('Approve Deal #<?= $d['id'] ?> and send payment instructions to both parties?')">
-            <?= csrfField() ?>
-            <input type="hidden" name="deal_id" value="<?= $d['id'] ?>">
-            <input type="hidden" name="action" value="approve_deal">
-            <button type="submit" class="btn btn-primary">
-              <i data-lucide="check-circle-2" style="width:15px;height:15px;"></i> Approve &amp; Send Payment Requests
-            </button>
-          </form>
-          <?php else: ?>
-            <?php if (!$d['client_paid']): ?>
-            <form method="POST" action="approve_deals.php"
-                  onsubmit="return confirm('Confirm client has paid commission for Deal #<?= $d['id'] ?>?')">
-              <?= csrfField() ?>
-              <input type="hidden" name="deal_id" value="<?= $d['id'] ?>">
-              <input type="hidden" name="action" value="confirm_client_paid">
-              <button type="submit" class="btn btn-primary">
-                <i data-lucide="building-2" style="width:15px;height:15px;"></i> Confirm Client Paid
-              </button>
-            </form>
-            <?php else: ?>
-            <span style="display:inline-flex;align-items:center;gap:6px;color:var(--success);font-size:var(--text-sm);font-weight:600;">
-              <i data-lucide="check-circle-2" style="width:15px;height:15px;"></i> Client Paid
-            </span>
-            <?php endif; ?>
-
-            <?php if (!$d['agency_paid']): ?>
-            <form method="POST" action="approve_deals.php"
-                  onsubmit="return confirm('Confirm agency has paid commission for Deal #<?= $d['id'] ?>?')">
-              <?= csrfField() ?>
-              <input type="hidden" name="deal_id" value="<?= $d['id'] ?>">
-              <input type="hidden" name="action" value="confirm_agency_paid">
-              <button type="submit" class="btn btn-primary">
-                <i data-lucide="shield" style="width:15px;height:15px;"></i> Confirm Agency Paid
-              </button>
-            </form>
-            <?php else: ?>
-            <span style="display:inline-flex;align-items:center;gap:6px;color:var(--success);font-size:var(--text-sm);font-weight:600;">
-              <i data-lucide="check-circle-2" style="width:15px;height:15px;"></i> Agency Paid
-            </span>
-            <?php endif; ?>
-          <?php endif; ?>
-
-          <?php if ($revealed): ?>
-          <span style="display:inline-flex;align-items:center;gap:6px;color:var(--success);font-size:var(--text-sm);font-weight:600;margin-left:auto;">
-            <i data-lucide="eye" style="width:15px;height:15px;"></i> Deal Complete — Identities Revealed
-          </span>
-          <?php endif; ?>
-        </div>
-
+        <?php endif; ?>
       </div>
-      <?php endforeach; endif; ?>
 
-    </div><!-- /page-content -->
-  </div><!-- /main-content -->
-</div><!-- /app-shell -->
-
-<script src="<?= APP_URL ?>/assets/js/main.js"></script>
-<style>
-@media (max-width: 640px) {
-  div[style*="grid-template-columns:1fr 1fr"] { grid-template-columns: 1fr !important; }
-}
-</style>
+      </div><!-- /dir-body -->
+    </div>
+  </div>
+</div>
+<script>if (typeof lucide !== 'undefined') lucide.createIcons();</script>
 </body>
 </html>
