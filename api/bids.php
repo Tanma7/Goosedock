@@ -107,9 +107,7 @@ function handleAcceptBid(): never
             sendMail((string)$adm['email'], 'New Deal Accepted — Awaiting Admin Approval',
                 "<p>A client has accepted a bid. Please review and approve the deal.</p>
                  <p><strong>Tender:</strong> {$tender['title']}<br>
-                    <strong>Contract Value:</strong> ₹" . number_format($contractValue) . "<br>
-                    <strong>Client Commission:</strong> ₹" . number_format($contractValue * $clientRate / 100) . " ({$clientRate}%)<br>
-                    <strong>Agency Commission:</strong> ₹" . number_format($contractValue * $agencyRate / 100) . " ({$agencyRate}%)</p>
+                    <strong>Contract Value:</strong> ₹" . number_format($contractValue) . "</p>
                  <p><a href='" . APP_URL . "/admin/approve_deals.php' class='btn'>Review Deal</a></p>"
             );
         }
