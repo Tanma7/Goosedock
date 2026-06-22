@@ -15,6 +15,18 @@ function commissionMonthsElapsed(string $startYmd, string $todayYmd): int
     return $d->y * 12 + $d->m + 1;
 }
 
+/** The billing-period date for month N (1-based) of a deal that started on $startYmd,
+ *  clamped to the last valid day when the start day doesn't exist in the target month. */
+function commissionPeriodForMonth(string $startYmd, int $monthIndex): string
+{
+    $base     = new DateTime($startYmd);
+    $startDay = (int)$base->format('d');
+    $target   = (clone $base)->modify('first day of this month')
+                             ->modify('+' . ($monthIndex - 1) . ' months');
+    $day      = min($startDay, (int)$target->format('t')); // 't' = days in target month
+    return $target->format('Y-m-') . str_pad((string)$day, 2, '0', STR_PAD_LEFT);
+}
+
 /** INSERT IGNORE — idempotent via UNIQUE(deal_id, period_month). */
 function insertCommissionIfAbsent(PDO $db, int $dealId, int $agencyId, float $amount,
                                   float $ratePct, string $type, string $period, int $monthIndex): void
@@ -69,7 +81,7 @@ function generateDueCommissions(PDO $db, ?int $dealId = null): void
         $dur     = (int)$d['duration_months'];
         $cap     = $dur > 0 ? min($elapsed, $dur) : $elapsed;
         for ($i = 1; $i <= $cap; $i++) {
-            $period = (new DateTime($start))->modify('+' . ($i - 1) . ' months')->format('Y-m-d');
+            $period = commissionPeriodForMonth($start, $i);
             insertCommissionIfAbsent($db, (int)$d['id'], (int)$d['agency_id'], $charge, $ratePct, 'monthly', $period, $i);
         }
         if ($dur > 0 && $elapsed >= $dur) {
