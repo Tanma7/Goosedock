@@ -101,10 +101,21 @@ $_score = agencyScorecard($_aRow);
   <?php if ($_agencyPin): ?>
   <div style="margin:6px 14px 8px;">
     <?= agencyPinBadgeAssets() ?>
-    <div style="display:flex;flex-direction:column;gap:3px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1);padding:8px 10px;">
-      <div style="font-family:'Plus Jakarta Sans',sans-serif;font-size:.58rem;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;color:rgba(239,229,208,.5);margin-bottom:2px;">Agency ID</div>
+    <style>
+      .sb-pin-card{display:flex;flex-direction:column;gap:5px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.1);border-radius:10px;padding:9px 11px;}
+      .sb-pin-card .sb-pin-label{font-family:'Plus Jakarta Sans',sans-serif;font-size:.56rem;font-weight:800;letter-spacing:1.4px;text-transform:uppercase;color:rgba(239,229,208,.55);}
+      .sb-pin-card .gd-agency-pin-badge{width:100%;background:rgba(255,255,255,.07) !important;border:1px solid rgba(255,255,255,.16) !important;border-radius:7px !important;color:#FAF9F5 !important;padding:5px 5px 5px 9px !important;}
+      .sb-pin-card .gd-agency-pin-badge:hover{background:rgba(255,255,255,.1) !important;border-color:rgba(255,255,255,.24) !important;}
+      .sb-pin-card .gd-agency-pin-badge > svg:first-child{color:#FFD79E;opacity:.85;}
+      .sb-pin-card .gd-pin-text{flex:1;color:#FAF9F5;}
+      .sb-pin-card .gd-pin-copy{color:rgba(239,229,208,.8) !important;}
+      .sb-pin-card .gd-pin-copy:hover{background:rgba(255,255,255,.16) !important;color:#fff !important;}
+      .sb-pin-card .sb-pin-hint{font-family:'Inter',sans-serif;font-size:.56rem;color:rgba(239,229,208,.4);}
+    </style>
+    <div class="sb-pin-card">
+      <div class="sb-pin-label">Agency ID</div>
       <?= agencyPinBadge($_agencyPin, true) ?>
-      <div style="font-family:'Inter',sans-serif;font-size:.58rem;color:rgba(239,229,208,.4);margin-top:3px;">Use this ID when contacting support</div>
+      <div class="sb-pin-hint">Use this ID when contacting support</div>
     </div>
   </div>
   <?php endif; ?>

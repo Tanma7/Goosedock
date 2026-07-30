@@ -1,6 +1,6 @@
 <?php
 /**
- * SecureBid Client — Sidebar component.
+ * GooseDock Client — Sidebar component.
  * Requires: $activeNav, auth loaded, DB available.
  */
 require_once __DIR__ . '/../../config/notif_count.php';
@@ -11,17 +11,44 @@ $_userPlan    = $_user['plan_type'] ?? 'normal';
 $_initial     = strtoupper(substr($_userName, 0, 1));
 $_activeNav   = $activeNav ?? '';
 ?>
+<?php require_once __DIR__ . "/../../includes/preloader.php"; ?>
 <aside class="sidebar" id="sidebar">
 
   <!-- Logo -->
-  <div class="sidebar-logo">
-    <div class="logo-mark">
-      <i data-lucide="shield" style="width:18px;height:18px;"></i>
+  <a href="<?= APP_URL ?>/client/dashboard.php" class="sidebar-logo" style="text-decoration:none;color:inherit;">
+    <div class="gd-logo-icon">
+      <img src="<?= APP_URL ?>/assets/img/logo.png" alt="GooseDock" style="height:54px;width:auto;display:block;">
     </div>
-    <div class="logo-text">Secure<span>Bid</span>
-      <div style="font-size:10px;font-weight:500;color:var(--gray-400);margin-top:1px;">Client Portal</div>
+    <div class="gd-logo-text">
+      <div class="gd-logo-brand"><span class="gd-wm-fill">Goose</span><span class="gd-wm-stroke">Dock</span></div><span class="gd-wm-rule"></span>
+      <div class="gd-logo-role">Client Portal</div>
     </div>
-  </div>
+  </a>
+  <style>
+  .sidebar-logo{align-items:center !important;gap:12px !important;padding:18px 16px 16px !important}
+  .gd-logo-icon{
+    width:46px;height:46px;flex-shrink:0;border-radius:14px;
+    background:linear-gradient(135deg,#FAF9F5,#f0ebe0);
+    border:1px solid rgba(0,0,0,.08);
+    display:flex;align-items:center;justify-content:center;
+    box-shadow:0 6px 16px rgba(0,0,0,.18),inset 0 1px 0 rgba(255,255,255,.7),inset 0 -1px 0 rgba(0,0,0,.08);
+    transition:all .3s cubic-bezier(.4,0,.2,1);
+  }
+  .gd-logo-icon:hover{transform:scale(1.04);box-shadow:0 10px 22px rgba(0,0,0,.25),inset 0 1px 0 rgba(255,255,255,.8)}
+  .gd-logo-icon img{filter:none;height:34px !important;width:auto !important;display:block}
+  .gd-logo-text{display:flex;flex-direction:column;gap:6px;min-width:0}
+  .gd-logo-brand{font-family:'Plus Jakarta Sans',sans-serif;font-weight:900;font-size:13px;line-height:1;letter-spacing:.14em;text-transform:uppercase;color:#FAF9F5}
+  .gd-wm-fill{color:#FAF9F5}
+  .gd-wm-stroke{color:#c0654a;-webkit-text-stroke:0;margin-left:.25em}
+  .gd-wm-rule{display:none}
+  .gd-logo-role{
+    display:inline-flex;align-items:center;width:fit-content;margin-top:3px;
+    padding:4px 10px;border-radius:999px;
+    background:rgba(192,101,74,.2);border:1px solid rgba(192,101,74,.55);
+    font-size:.58rem;font-weight:800;letter-spacing:1.4px;
+    text-transform:uppercase;color:#c0654a;
+  }
+  </style>
 
   <!-- Main navigation -->
   <span class="sidebar-section-label">Menu</span>
@@ -58,20 +85,13 @@ $_activeNav   = $activeNav ?? '';
         <?php endif; ?>
       </a>
     </li>
+    <?php /* Analytics page removed — kept commented in case it returns later */ ?>
     <li>
-      <a href="<?= APP_URL ?>/client/analytics.php" class="<?= $_activeNav === 'analytics' ? 'active' : '' ?>">
-        <i data-lucide="bar-chart-2" class="nav-icon"></i>
-        <span>Analytics</span>
+      <a href="<?= APP_URL ?>/vendors.php" class="<?= $_activeNav === 'vendors' ? 'active' : '' ?>">
+        <i data-lucide="store" class="nav-icon"></i>
+        <span>Vendor Partners</span>
       </a>
     </li>
-    <?php if ($_userPlan !== 'premium'): ?>
-    <li>
-      <a href="<?= APP_URL ?>/upgrade.php" class="<?= $_activeNav === 'upgrade' ? 'active' : '' ?>">
-        <i data-lucide="star" class="nav-icon" style="color:var(--warning);"></i>
-        <span style="color:var(--warning);">Upgrade to Premium</span>
-      </a>
-    </li>
-    <?php endif; ?>
   </ul>
 
   <!-- Footer -->
@@ -80,26 +100,17 @@ $_activeNav   = $activeNav ?? '';
       <div class="user-avatar"><?= e($_initial) ?></div>
       <div class="user-info">
         <div class="user-name"><?= e($_userName) ?></div>
-        <div class="user-role">
-          <?php if ($_userPlan === 'premium'): ?>
-            <span style="color:var(--warning);">★ Premium</span>
-          <?php else: ?>
-            Normal Plan
-          <?php endif; ?>
-        </div>
+        <div class="user-role">Client</div>
       </div>
     </div>
-    <form method="POST" action="<?= APP_URL ?>/api/auth.php">
-      <?= csrfField() ?>
-      <input type="hidden" name="action" value="logout">
-      <button type="submit" style="width:100%;display:flex;align-items:center;gap:var(--space-3);padding:var(--space-2) var(--space-3);border-radius:var(--radius-md);background:none;border:none;cursor:pointer;font-family:var(--font-body);font-size:var(--text-sm);font-weight:500;color:var(--danger);transition:background var(--transition-fast);" onmouseover="this.style.background='var(--danger-light)'" onmouseout="this.style.background='none'">
-        <i data-lucide="log-out" style="width:16px;height:16px;"></i>
-        <span>Logout</span>
-      </button>
-    </form>
+
   </div>
 
 </aside>
 
 <!-- Mobile overlay -->
 <div class="sidebar-overlay" id="sidebarOverlay"></div>
+
+<?php include __DIR__ . '/../../includes/sidebar-toggle.php'; ?>
+<?php include __DIR__ . '/../../includes/notification_toast.php'; ?>
+

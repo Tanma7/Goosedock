@@ -52,7 +52,7 @@ CREATE TABLE IF NOT EXISTS `agencies` (
     `services_offered` TEXT         DEFAULT NULL,  -- comma-separated or JSON
     `city`             VARCHAR(100) NOT NULL,
     `state`            VARCHAR(100) DEFAULT NULL,
-    `rating`           DECIMAL(3,2) NOT NULL DEFAULT 0.00,  -- 0.00 to 5.00
+    `rating`           DECIMAL(3,2) NOT NULL DEFAULT 3.00,  -- 0.00 to 5.00 (default 3 = neutral baseline)
     `doc_path`         VARCHAR(500) DEFAULT NULL,  -- uploaded license document
     `created_at`       DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT `fk_agencies_user` FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE CASCADE
@@ -74,6 +74,7 @@ CREATE TABLE IF NOT EXISTS `tenders` (
     `site_address`     TEXT         DEFAULT NULL,
     `num_guards`       INT UNSIGNED NOT NULL DEFAULT 1,
     `shift_type`       ENUM('day','night','24x7','custom') NOT NULL DEFAULT 'day',
+    `tender_type`      ENUM('permanent','temporary') NOT NULL DEFAULT 'permanent',
     `special_req`      TEXT         DEFAULT NULL,
     `value_min`        DECIMAL(14,2) NOT NULL DEFAULT 0.00,
     `value_max`        DECIMAL(14,2) NOT NULL DEFAULT 0.00,
@@ -155,6 +156,25 @@ CREATE TABLE IF NOT EXISTS `commissions` (
     CONSTRAINT `fk_commissions_deal`  FOREIGN KEY (`deal_id`)  REFERENCES `accepted_deals`(`id`) ON DELETE CASCADE,
     CONSTRAINT `fk_commissions_payer` FOREIGN KEY (`payer_id`) REFERENCES `users`(`id`)           ON DELETE CASCADE,
     INDEX `idx_commissions_status` (`status`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ============================================================
+-- TABLE: agency_ratings
+-- One row per completed deal; client rates the agency 1-5
+-- ============================================================
+CREATE TABLE IF NOT EXISTS `agency_ratings` (
+    `id`         INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    `deal_id`    INT UNSIGNED NOT NULL UNIQUE,
+    `tender_id`  INT UNSIGNED NOT NULL,
+    `client_id`  INT UNSIGNED NOT NULL,
+    `agency_id`  INT UNSIGNED NOT NULL,
+    `stars`      TINYINT UNSIGNED NOT NULL,
+    `review`     TEXT DEFAULT NULL,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX `idx_rating_agency` (`agency_id`),
+    CONSTRAINT `fk_rating_deal`   FOREIGN KEY (`deal_id`)   REFERENCES `accepted_deals`(`id`) ON DELETE CASCADE,
+    CONSTRAINT `fk_rating_client` FOREIGN KEY (`client_id`) REFERENCES `users`(`id`)          ON DELETE CASCADE,
+    CONSTRAINT `fk_rating_agency` FOREIGN KEY (`agency_id`) REFERENCES `users`(`id`)          ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ============================================================

@@ -23,11 +23,11 @@ if (!$tenderId) {
 /* ── Load deal — verify current user is a party ──────────────────────────── */
 $deal = $db->prepare(
     "SELECT d.*,
-            t.title AS tender_title, t.city, t.state, t.value_min, t.value_max,
+            t.title AS tender_title, t.city, t.state, t.pincode, t.value_min, t.value_max,
             t.security_type, t.num_guards,
-            b.quoted_price,
-            cu.name AS client_name, cu.email AS client_email, cu.phone AS client_phone,
-            au.name AS agency_name_contact, au.email AS agency_email, au.phone AS agency_phone,
+            b.quoted_price, b.gst_inclusive,
+            cu.name AS client_name, cu.email AS client_email, cu.phone AS client_phone, cu.public_id AS client_pid,
+            au.name AS agency_name_contact, au.email AS agency_email, au.phone AS agency_phone, au.public_id AS agency_pid,
             c.company_name, c.contact_person, c.gst_no,
             a.agency_name, a.license_no, a.city AS agency_city
      FROM accepted_deals d
@@ -54,9 +54,53 @@ $myComm = $db->prepare("SELECT * FROM commissions WHERE deal_id = ? AND payer_ty
 $myComm->execute([$deal['id'], $role]);
 $myComm = $myComm->fetch();
 
+/* ── Handle payment-proof upload ─────────────────────────────────────────── */
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'upload_proof' && $myComm) {
+    verifyCsrf();
+    $uploadedOk = false;
+    if (!empty($_FILES['proof']['name']) && $_FILES['proof']['error'] === UPLOAD_ERR_OK) {
+        $size = (int)$_FILES['proof']['size'];
+        $ext  = strtolower(pathinfo($_FILES['proof']['name'], PATHINFO_EXTENSION));
+        $allowedExt = ['jpg','jpeg','png','webp','pdf'];
+        if ($size > 0 && $size <= 5 * 1024 * 1024 && in_array($ext, $allowedExt, true)) {
+            $dir = __DIR__ . '/uploads/payment_proofs/';
+            if (!is_dir($dir)) @mkdir($dir, 0750, true);
+            $fname = 'proof_' . $deal['id'] . '_' . $role . '_' . bin2hex(random_bytes(6)) . '.' . $ext;
+            if (move_uploaded_file($_FILES['proof']['tmp_name'], $dir . $fname)) {
+                $rel = 'uploads/payment_proofs/' . $fname;
+                $db->prepare("UPDATE commissions SET proof_path=?, proof_uploaded_at=NOW(), notes=COALESCE(notes,'') WHERE id=?")
+                   ->execute([$rel, (int)$myComm['id']]);
+
+                /* Notify admins */
+                $adminIds = $db->query("SELECT id FROM users WHERE role='admin'")->fetchAll(PDO::FETCH_COLUMN);
+                $note = ucfirst($role) . ' uploaded payment proof for Deal #' . $deal['id'] . '. Please verify.';
+                $stm = $db->prepare("INSERT INTO notifications (user_id,message,type,link) VALUES (?,?,?,?)");
+                foreach ($adminIds as $aid) {
+                    $stm->execute([$aid, $note, 'payment_due', APP_URL.'/admin/approve_deals.php']);
+                }
+
+                $uploadedOk = true;
+                setFlash('success', 'Payment proof uploaded. Our team will verify and confirm within a few hours.');
+            }
+        }
+        if (!$uploadedOk) {
+            setFlash('danger', 'Upload failed. Please send a JPG/PNG/PDF up to 5 MB.');
+        }
+    } else {
+        setFlash('warning', 'Please attach a screenshot or PDF before submitting.');
+    }
+    redirect('payment_confirmation.php?tender_id=' . $tenderId);
+}
+
 /* ── Stage logic ─────────────────────────────────────────────────────────── */
 $revealed      = !empty($deal['revealed_at']);
 $adminApproved = (bool)$deal['admin_approved'];
+/* Clients no longer pay commission — auto-mark client_paid the moment admin approves the deal */
+if ($role === 'client' && $adminApproved && empty($deal['client_paid'])) {
+    $db->prepare("UPDATE accepted_deals SET client_paid = 1 WHERE id = ?")->execute([$deal['id']]);
+    $deal['client_paid'] = 1;
+}
+
 $myPaid        = $role === 'client' ? (bool)$deal['client_paid'] : (bool)$deal['agency_paid'];
 $otherPaid     = $role === 'client' ? (bool)$deal['agency_paid'] : (bool)$deal['client_paid'];
 $bothPaid      = $deal['client_paid'] && $deal['agency_paid'];
@@ -77,27 +121,172 @@ $otherLabel  = $role === 'client' ? 'security agency' : 'client';
 $extraCss = <<<CSS
 /* ── Payment Confirmation page ───────────────────────────────── */
 
-/* Stage tracker */
-.stage-track{display:flex;align-items:flex-start;margin-bottom:28px;overflow-x:auto;padding-bottom:4px;}
-.stage-step{flex:1;min-width:80px;display:flex;flex-direction:column;align-items:center;position:relative;}
-.stage-step:not(:last-child)::after{content:'';position:absolute;top:18px;left:calc(50% + 18px);right:calc(-50% + 18px);height:2px;background:var(--border);z-index:0;}
-.stage-step.done:not(:last-child)::after{background:var(--success);}
-.stage-step.active:not(:last-child)::after{background:var(--border);}
-.ss-bubble{width:36px;height:36px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:.85rem;font-weight:700;z-index:1;position:relative;border:2px solid var(--border);background:#fff;color:var(--muted);}
-.stage-step.done  .ss-bubble{background:var(--success);border-color:var(--success);color:#fff;}
-.stage-step.active .ss-bubble{background:var(--navy);border-color:var(--navy);color:#fff;box-shadow:0 0 0 4px rgba(13,45,82,.12);}
-.ss-label{font-size:.68rem;font-weight:600;text-transform:uppercase;letter-spacing:.4px;color:var(--muted);margin-top:7px;text-align:center;line-height:1.3;}
-.stage-step.done   .ss-label{color:var(--success);}
-.stage-step.active .ss-label{color:var(--navy);}
+/* ── Editorial Stage Tracker ─────────────────────────────────────── */
+.stage-track{
+  position:relative;
+  display:flex;align-items:flex-start;
+  background:linear-gradient(180deg,#fffbf2 0%,#fff 100%);
+  border:1px solid rgba(26,20,20,.08);
+  border-left:3px solid #2c6a54;
+  padding:24px 28px 20px;margin-bottom:24px;
+  box-shadow:0 6px 18px rgba(44,106,84,.08),0 1px 3px rgba(0,0,0,.04),inset 0 1px 0 rgba(255,255,255,.7);
+  overflow-x:auto;
+}
+.stage-track::before{
+  content:'';position:absolute;top:0;left:0;right:0;height:3px;
+  background:linear-gradient(90deg,#2c6a54 0%,#c0654a 50%,#fbbf24 100%);
+}
+.stage-step{flex:1;min-width:96px;display:flex;flex-direction:column;align-items:center;position:relative;}
+.stage-step:not(:last-child)::after{
+  content:'';position:absolute;top:21px;left:calc(50% + 24px);right:calc(-50% + 24px);
+  height:3px;background:rgba(26,20,20,.08);
+  border-radius:2px;
+  box-shadow:inset 0 1px 2px rgba(0,0,0,.06);
+  z-index:0;
+}
+.stage-step.done:not(:last-child)::after{
+  background:linear-gradient(90deg,#2c6a54 0%,#c0654a 100%);
+  box-shadow:0 0 8px rgba(192,101,74,.35),inset 0 1px 0 rgba(255,255,255,.25);
+}
 
-/* Deal summary */
-.deal-summary{background:#fff;border:1.5px solid var(--border);border-radius:12px;padding:20px 24px;margin-bottom:22px;}
-.ds-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px;}
-.ds-title{font-size:1rem;font-weight:700;color:var(--navy);}
-.deal-id-chip{display:inline-flex;align-items:center;gap:5px;padding:4px 12px;border-radius:20px;background:var(--light-bg);font-size:.75rem;font-weight:600;color:var(--muted);}
-.ds-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px;}
-.ds-item-label{font-size:.7rem;text-transform:uppercase;letter-spacing:.5px;color:var(--muted);margin-bottom:3px;}
-.ds-item-val{font-size:.9rem;font-weight:600;color:var(--navy);}
+.ss-bubble{
+  width:42px;height:42px;border-radius:50%;
+  display:flex;align-items:center;justify-content:center;
+  font-family:'Plus Jakarta Sans',sans-serif;font-size:.9rem;font-weight:900;
+  z-index:1;position:relative;
+  background:#fff;color:rgba(26,20,20,.4);
+  border:1px solid rgba(26,20,20,.12);
+  box-shadow:0 3px 7px rgba(0,0,0,.06),inset 0 1px 0 rgba(255,255,255,.8),inset 0 -1px 0 rgba(0,0,0,.04);
+  transition:transform .25s cubic-bezier(.4,0,.2,1);
+}
+
+/* DONE — emerald solid 3D */
+.stage-step.done .ss-bubble{
+  background:radial-gradient(circle at 30% 25%,#1e7456,#2c6a54 60%,#062f23 100%);
+  color:#fffbf2;border-color:#2c6a54;
+  box-shadow:0 8px 16px rgba(44,106,84,.4),0 2px 4px rgba(0,0,0,.08),inset 0 2px 0 rgba(255,255,255,.22),inset 0 -2px 0 rgba(0,0,0,.18);
+  transform:perspective(180px) rotateX(8deg);
+}
+.stage-step.done .ss-bubble::before{
+  content:'';position:absolute;top:4px;left:9px;
+  width:10px;height:6px;border-radius:50%;
+  background:radial-gradient(ellipse,rgba(255,255,255,.55),rgba(255,255,255,0) 70%);
+}
+.stage-step.done .ss-bubble i{filter:drop-shadow(0 1px 2px rgba(0,0,0,.35));position:relative;z-index:1}
+
+/* ACTIVE — coral pulsing glow 3D */
+.stage-step.active .ss-bubble{
+  background:radial-gradient(circle at 30% 25%,#c0654a,#c0654a 60%,#c0654a 100%);
+  color:#fffbf2;border-color:#c0654a;
+  box-shadow:
+    0 0 0 5px rgba(192,101,74,.2),
+    0 10px 22px rgba(192,101,74,.5),
+    0 2px 4px rgba(0,0,0,.07),
+    inset 0 2px 0 rgba(255,255,255,.3),inset 0 -2px 0 rgba(0,0,0,.12);
+  transform:perspective(180px) rotateX(8deg) scale(1.08);
+  animation:ssActivePulse 2s ease-in-out infinite;
+}
+.stage-step.active .ss-bubble::before{
+  content:'';position:absolute;top:4px;left:11px;
+  width:11px;height:6px;border-radius:50%;
+  background:radial-gradient(ellipse,rgba(255,255,255,.6),rgba(255,255,255,0) 70%);
+}
+@keyframes ssActivePulse{
+  0%,100%{box-shadow:0 0 0 5px rgba(192,101,74,.2),0 10px 22px rgba(192,101,74,.5),0 2px 4px rgba(0,0,0,.07),inset 0 2px 0 rgba(255,255,255,.3),inset 0 -2px 0 rgba(0,0,0,.12);}
+  50%   {box-shadow:0 0 0 10px rgba(192,101,74,.05),0 14px 28px rgba(192,101,74,.6),0 2px 4px rgba(0,0,0,.07),inset 0 2px 0 rgba(255,255,255,.3),inset 0 -2px 0 rgba(0,0,0,.12);}
+}
+
+.ss-label{
+  font-family:'Plus Jakarta Sans',sans-serif;
+  font-size:.62rem;font-weight:800;letter-spacing:1.2px;text-transform:uppercase;
+  color:rgba(26,20,20,.45);
+  margin-top:11px;text-align:center;line-height:1.3;
+  transition:color .2s;
+}
+.stage-step.done   .ss-label{color:#2c6a54}
+.stage-step.active .ss-label{color:#c0654a}
+.stage-step.active .ss-label::after{
+  content:'';display:block;width:18px;height:2px;
+  background:linear-gradient(90deg,#2c6a54,#c0654a);
+  margin:5px auto 0;border-radius:2px;
+}
+
+@media(max-width:640px){
+  .stage-track{padding:18px 14px 14px}
+  .stage-step{min-width:80px}
+  .ss-bubble{width:36px;height:36px;font-size:.8rem}
+  .stage-step:not(:last-child)::after{top:18px;left:calc(50% + 20px);right:calc(-50% + 20px)}
+  .ss-label{font-size:.56rem;letter-spacing:.8px;margin-top:8px}
+}
+
+/* ── Editorial Deal Summary ────────────────────────────────────── */
+.deal-summary{
+  position:relative;
+  background:linear-gradient(180deg,#fff 0%,#fffbf2 100%);
+  border:1px solid rgba(26,20,20,.08);
+  border-left:3px solid #c0654a;
+  padding:22px 26px 20px;margin-bottom:22px;
+  box-shadow:0 6px 18px rgba(44,106,84,.08),0 1px 3px rgba(0,0,0,.04),inset 0 1px 0 rgba(255,255,255,.7);
+  overflow:hidden;
+}
+.deal-summary::before{
+  content:'';position:absolute;top:0;left:0;right:0;height:2px;
+  background:linear-gradient(90deg,transparent 0%,rgba(192,101,74,.4) 50%,transparent 100%);
+}
+.ds-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:18px;padding-bottom:14px;border-bottom:1px dashed rgba(44,106,84,.15);}
+.ds-eyebrow{
+  display:inline-flex;align-items:center;gap:6px;
+  font-family:'Plus Jakarta Sans',sans-serif;font-size:.58rem;font-weight:800;letter-spacing:1.6px;text-transform:uppercase;
+  color:#c0654a;margin-bottom:6px;
+}
+.ds-eyebrow svg{width:11px;height:11px}
+.ds-title{font-family:'Plus Jakarta Sans',sans-serif;font-size:1.2rem;font-weight:900;color:#2c6a54;letter-spacing:-.4px;line-height:1.25;}
+.deal-id-chip{
+  display:inline-flex;align-items:center;gap:5px;
+  padding:5px 12px;
+  background:linear-gradient(180deg,#2c6a54,#062f23);
+  color:#fffbf2;
+  font-family:'Inter',monospace;font-size:.7rem;font-weight:800;letter-spacing:.5px;
+  border:1px solid rgba(0,0,0,.1);border-bottom:2px solid #c0654a;
+  box-shadow:0 4px 10px rgba(44,106,84,.3),inset 0 1px 0 rgba(255,255,255,.15);
+  text-transform:uppercase;
+}
+.ds-grid{
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px 24px;
+}
+.ds-item{
+  position:relative;
+  padding-left:14px;
+  border-left:2px solid rgba(44,106,84,.12);
+}
+.ds-item:nth-child(1){border-left-color:#c0654a}
+.ds-item:nth-child(2){border-left-color:#fbbf24}
+.ds-item-label{
+  display:flex;align-items:center;gap:5px;
+  font-family:'Plus Jakarta Sans',sans-serif;
+  font-size:.58rem;font-weight:800;letter-spacing:1.4px;text-transform:uppercase;
+  color:rgba(26,20,20,.5);margin-bottom:5px;
+}
+.ds-item-label svg{width:10px;height:10px;color:#c0654a}
+.ds-item-val{
+  font-family:'Plus Jakarta Sans',sans-serif;
+  font-size:.95rem;font-weight:800;color:#1a1414;
+  letter-spacing:-.2px;line-height:1.3;
+  display:flex;align-items:center;gap:6px;
+}
+.ds-item-val.ds-money{
+  font-size:1.2rem;color:#2c6a54;letter-spacing:-.5px;
+}
+.ds-item-val .ds-status-pill{
+  display:inline-flex;align-items:center;gap:5px;
+  padding:3px 10px;border-radius:999px;
+  font-family:'Plus Jakarta Sans',sans-serif;
+  font-size:.66rem;font-weight:800;letter-spacing:.8px;text-transform:uppercase;
+  border:1px solid;
+}
+.ds-status-pill.amber{background:rgba(251,191,36,.12);color:#B45309;border-color:rgba(251,191,36,.4)}
+.ds-status-pill.coral{background:rgba(192,101,74,.12);color:#c0654a;border-color:rgba(192,101,74,.4)}
+.ds-status-pill.emerald{background:rgba(5,150,105,.12);color:#059669;border-color:rgba(5,150,105,.4)}
 
 /* Wait card */
 .wait-card{background:#fff;border:1.5px solid var(--border);border-radius:12px;padding:42px 28px;text-align:center;margin-bottom:22px;}
@@ -105,16 +294,96 @@ $extraCss = <<<CSS
 .wait-card h3{font-size:1.05rem;font-weight:700;color:var(--navy);margin-bottom:6px;}
 .wait-card p{font-size:.88rem;color:var(--muted);max-width:420px;margin:0 auto;}
 
-/* Payment box */
-.pay-box{background:linear-gradient(135deg,var(--navy) 0%,var(--accent) 100%);border-radius:12px;padding:28px 28px 24px;color:#fff;margin-bottom:20px;}
-.pb-pretitle{font-size:.72rem;text-transform:uppercase;letter-spacing:.6px;opacity:.6;margin-bottom:4px;}
-.pb-amount{font-size:2.4rem;font-weight:800;color:var(--gold);line-height:1;}
-.pb-rate{font-size:.85rem;opacity:.75;margin-top:4px;margin-bottom:18px;}
-.pay-methods{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-top:6px;}
-.pay-method{background:rgba(255,255,255,.12);border-radius:9px;padding:14px 16px;}
-.pm-icon{font-size:1.3rem;margin-bottom:6px;opacity:.9;}
-.pm-label{font-size:.68rem;text-transform:uppercase;letter-spacing:.5px;opacity:.6;margin-bottom:3px;}
-.pm-val{font-size:.9rem;font-weight:600;word-break:break-all;}
+/* ── Editorial 3D Payment Box ─────────────────────────────────── */
+.pay-box{
+  position:relative;
+  background:linear-gradient(180deg,#2c6a54 0%,#2c6a54 60%,#062f23 100%);
+  color:#fffbf2;
+  padding:28px 32px 24px;
+  margin-bottom:22px;
+  border:1px solid #062f23;
+  border-left:3px solid #c0654a;
+  box-shadow:0 14px 32px rgba(44,106,84,.3),
+             0 4px 8px rgba(0,0,0,.08),
+             inset 0 1px 0 rgba(255,255,255,.12),
+             inset 0 -1px 0 rgba(0,0,0,.2);
+  overflow:hidden;
+}
+.pay-box::before{
+  content:'';position:absolute;top:0;left:0;right:0;height:3px;
+  background:linear-gradient(90deg,#c0654a 0%,#fbbf24 50%,#c0654a 100%);
+}
+.pay-box::after{
+  content:'';position:absolute;top:1px;left:0;right:0;height:42%;
+  background:linear-gradient(180deg,rgba(255,255,255,.08) 0%,rgba(255,255,255,0) 100%);
+  pointer-events:none;
+}
+.pay-box > *{position:relative;z-index:1;}
+.pb-pretitle{
+  display:inline-flex;align-items:center;gap:6px;
+  font-family:'Plus Jakarta Sans',sans-serif;
+  font-size:.62rem;font-weight:800;letter-spacing:1.8px;text-transform:uppercase;
+  color:#c0654a;
+  margin-bottom:8px;
+  text-shadow:0 1px 2px rgba(0,0,0,.4);
+}
+.pb-amount{
+  font-family:'Plus Jakarta Sans',sans-serif;
+  font-size:2.6rem;font-weight:900;
+  color:#fbbf24;
+  letter-spacing:-1px;line-height:1;
+  text-shadow:0 2px 4px rgba(0,0,0,.35);
+  margin-bottom:6px;
+}
+.pb-rate{
+  font-family:'Inter',sans-serif;
+  font-size:.86rem;color:rgba(255,251,242,.78);
+  margin-bottom:20px;line-height:1.55;
+}
+.pb-rate strong{color:#c0654a;font-weight:800}
+
+/* Payment method tiles — 3D glass chips */
+.pay-methods{
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(190px,1fr));
+  gap:12px;margin-top:8px;
+}
+.pay-method{
+  background:linear-gradient(180deg,rgba(255,255,255,.1) 0%,rgba(255,255,255,.04) 100%);
+  border:1px solid rgba(255,255,255,.18);
+  border-left:2px solid #c0654a;
+  padding:14px 16px;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.12),inset 0 -1px 0 rgba(0,0,0,.2);
+  transition:transform .22s cubic-bezier(.4,0,.2,1),background .2s,border-color .2s;
+}
+.pay-method:hover{
+  transform:translateY(-2px);
+  background:linear-gradient(180deg,rgba(255,255,255,.16) 0%,rgba(255,255,255,.08) 100%);
+  border-color:rgba(192,101,74,.5);
+}
+.pm-icon{
+  width:32px;height:32px;
+  display:inline-flex;align-items:center;justify-content:center;
+  background:radial-gradient(circle at 30% 25%,#c0654a,#c0654a 60%,#c0654a 100%);
+  color:#fffbf2;
+  border:1px solid rgba(0,0,0,.15);
+  border-radius:50%;
+  margin-bottom:10px;
+  box-shadow:0 4px 10px rgba(192,101,74,.4),inset 0 1px 0 rgba(255,255,255,.3),inset 0 -1px 0 rgba(0,0,0,.15);
+  font-size:.95rem;
+}
+.pm-icon i{filter:drop-shadow(0 1px 2px rgba(0,0,0,.35))}
+.pm-label{
+  font-family:'Plus Jakarta Sans',sans-serif;
+  font-size:.58rem;font-weight:800;letter-spacing:1.4px;text-transform:uppercase;
+  color:#c0654a;margin-bottom:4px;
+}
+.pm-val{
+  font-family:'Inter',sans-serif;
+  font-size:.92rem;font-weight:700;
+  color:#fffbf2;word-break:break-all;
+  letter-spacing:.2px;
+}
 
 .pay-steps{background:#fff;border:1.5px solid var(--border);border-radius:10px;padding:20px 22px;margin-bottom:20px;}
 .ps-title{font-size:.85rem;font-weight:700;color:var(--navy);margin-bottom:14px;display:flex;align-items:center;gap:6px;}
@@ -123,20 +392,128 @@ $extraCss = <<<CSS
 .ps-num{width:24px;height:24px;border-radius:50%;background:var(--navy);color:#fff;font-size:.72rem;font-weight:700;display:flex;align-items:center;justify-content:center;flex-shrink:0;}
 
 /* Reveal card */
-.reveal-card{background:#fff;border-radius:12px;overflow:hidden;border:1.5px solid var(--border);margin-bottom:20px;}
-.reveal-head{background:linear-gradient(135deg,var(--success) 0%,#155d37 100%);padding:20px 24px;color:#fff;}
-.reveal-head-title{font-size:1.05rem;font-weight:700;display:flex;align-items:center;gap:8px;}
-.reveal-head-sub{font-size:.83rem;opacity:.85;margin-top:4px;}
-.reveal-body{padding:20px 24px;}
-.contact-table{width:100%;border-collapse:collapse;}
-.contact-table tr:not(:last-child) td{border-bottom:1px solid var(--border);}
-.contact-table td{padding:10px 0;font-size:.9rem;vertical-align:top;}
-.contact-table td:first-child{font-size:.72rem;text-transform:uppercase;letter-spacing:.4px;color:var(--muted);width:36%;padding-right:14px;}
-.contact-table td:last-child{font-weight:600;color:var(--navy);}
+/* ── Editorial Reveal Card ───────────────────────────────────────── */
+.reveal-card{
+  position:relative;
+  background:#fff;
+  border:1px solid rgba(26,20,20,.08);
+  border-left:3px solid #059669;
+  margin-bottom:22px;overflow:hidden;
+  box-shadow:0 8px 24px rgba(5,150,105,.1),0 1px 3px rgba(0,0,0,.04);
+}
+.reveal-card::before{
+  content:'';position:absolute;top:0;left:0;right:0;height:3px;
+  background:linear-gradient(90deg,#059669 0%,#2c6a54 50%,#c0654a 100%);
+}
+.reveal-head{
+  position:relative;
+  background:linear-gradient(180deg,#059669 0%,#047857 100%);
+  padding:22px 26px;color:#fffbf2;
+  border-bottom:2px solid #c0654a;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.18),inset 0 -1px 0 rgba(0,0,0,.15);
+}
+.reveal-head::after{
+  content:'';position:absolute;top:0;left:0;right:0;height:42%;
+  background:linear-gradient(180deg,rgba(255,255,255,.08),rgba(255,255,255,0));
+  pointer-events:none;
+}
+.reveal-head > *{position:relative;z-index:1;}
+.reveal-head-title{
+  font-family:'Plus Jakarta Sans',sans-serif;
+  font-size:1.15rem;font-weight:900;letter-spacing:-.3px;
+  display:flex;align-items:center;gap:10px;
+  text-shadow:0 1px 2px rgba(0,0,0,.25);
+}
+.reveal-head-sub{
+  font-family:'Inter',sans-serif;
+  font-size:.85rem;color:rgba(255,251,242,.85);
+  margin-top:5px;line-height:1.5;
+}
+.reveal-body{padding:6px 24px 18px;}
+
+/* Contact rows — structured editorial cards instead of plain table */
+.contact-table{
+  display:grid;grid-template-columns:1fr;gap:0;width:100%;border-collapse:collapse;
+}
+.contact-table tr{
+  display:grid;
+  grid-template-columns:160px 1fr;
+  align-items:center;
+  padding:14px 16px;margin:0 -16px;
+  border-radius:0;
+  border-left:2px solid transparent;
+  transition:all .18s;
+}
+.contact-table tr:not(:last-child){border-bottom:1px dashed rgba(44,106,84,.1)}
+.contact-table tr:hover{
+  background:linear-gradient(90deg,rgba(192,101,74,.05),transparent);
+  border-left-color:#c0654a;
+}
+.contact-table td{
+  padding:0;border:none !important;vertical-align:middle;
+  font-family:'Inter',sans-serif;font-size:.92rem;
+}
+.contact-table td:first-child{
+  display:flex;align-items:center;gap:7px;
+  font-family:'Plus Jakarta Sans',sans-serif;
+  font-size:.62rem;font-weight:800;letter-spacing:1.6px;text-transform:uppercase;
+  color:rgba(26,20,20,.5);
+  width:auto;padding-right:14px;
+}
+.contact-table td:first-child::before{
+  content:'';width:6px;height:6px;border-radius:50%;
+  background:#c0654a;
+  box-shadow:0 0 0 2px rgba(192,101,74,.18);
+  flex-shrink:0;
+}
+.contact-table td:last-child{
+  font-weight:700;color:#1a1414;letter-spacing:-.1px;
+  word-break:break-word;
+}
+.contact-table td:last-child a{
+  display:inline-flex;align-items:center;gap:6px;
+  color:#2c6a54;font-weight:800;text-decoration:none;
+  padding:4px 10px;border-radius:0;
+  background:rgba(44,106,84,.06);
+  border:1px solid rgba(44,106,84,.2);
+  transition:all .2s;
+  font-size:.84rem;
+}
+.contact-table td:last-child a:hover{
+  background:#2c6a54;color:#fffbf2;border-color:#2c6a54;
+  transform:translateY(-1px);
+  box-shadow:0 5px 12px rgba(44,106,84,.3);
+}
+@media(max-width:560px){
+  .contact-table tr{grid-template-columns:1fr;gap:4px;padding:12px 16px}
+  .contact-table td:first-child{margin-bottom:2px}
+}
 
 /* Confetti strip */
-.deal-complete-strip{background:linear-gradient(135deg,var(--success) 0%,#155d37 100%);border-radius:10px;padding:14px 20px;color:#fff;display:flex;align-items:center;gap:12px;margin-bottom:20px;font-size:.88rem;}
+.deal-complete-strip{
+  position:relative;
+  background:linear-gradient(180deg,#c0654a 0%,#c0654a 100%);
+  color:#fffbf2;
+  padding:14px 22px;margin-bottom:22px;
+  display:flex;align-items:center;gap:12px;
+  font-family:'Inter',sans-serif;font-size:.9rem;line-height:1.5;
+  border:1px solid #c0654a;
+  border-left:3px solid #fbbf24;
+  box-shadow:0 8px 18px rgba(192,101,74,.32),0 2px 4px rgba(0,0,0,.06),inset 0 1px 0 rgba(255,255,255,.22),inset 0 -1px 0 rgba(0,0,0,.12);
+  overflow:hidden;
+}
+.deal-complete-strip::after{
+  content:'';position:absolute;top:0;left:0;right:0;height:42%;
+  background:linear-gradient(180deg,rgba(255,255,255,.12),rgba(255,255,255,0));
+  pointer-events:none;
+}
+.deal-complete-strip > *{position:relative;z-index:1;}
+.deal-complete-strip strong{font-family:'Plus Jakarta Sans',sans-serif;font-weight:900;letter-spacing:.2px;text-shadow:0 1px 2px rgba(0,0,0,.25)}
 CSS;
+?>
+<?php
+$activeNav = $role === 'client' ? 'my_tenders' : 'my_bids';
+$user      = currentUser();
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -144,110 +521,78 @@ CSS;
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Deal Status — GooseDock</title>
-<link rel="stylesheet" href="<?= APP_URL ?>/assets/css/style.css">
+<link rel="icon" type="image/png" href="<?= APP_URL ?>/assets/img/favicon-32.png"><link rel="icon" type="image/png" sizes="32x32" href="<?= APP_URL ?>/assets/img/favicon-32.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="<?= APP_URL ?>/assets/css/gd-theme.css">
+<script src="<?= APP_URL ?>/assets/js/lucide.min.js"></script>
 <link rel="stylesheet"
       href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css"
-      integrity="sha512-Avb2QiuDEEvB4bZJYdft2mNjVShBftLdPG8FJ0V7irTLQ8Uo0qcPxh4Plh7eqjn2nqE5H6SKx5G5G6G5G6G5A=="
       crossorigin="anonymous" referrerpolicy="no-referrer">
 <style><?= $extraCss ?></style>
 </head>
 <body>
-<div class="dash-layout">
 
-  <!-- ── Sidebar ────────────────────────────────────────────────────────── -->
-  <aside class="dash-sidebar">
-    <div class="sidebar-brand">
-      <span class="sb-logo"><i class="fa-solid fa-shield-halved"></i></span>
-      <div>
-        <div class="sb-name">GooseDock</div>
-        <div class="sb-role"><?= $portalLabel ?></div>
-      </div>
-    </div>
+<div class="app-shell">
+  <?php
+    if ($role === 'client')      include __DIR__ . '/client/includes/sidebar.php';
+    elseif ($role === 'agency')  include __DIR__ . '/agency/includes/sidebar.php';
+  ?>
 
-    <nav class="sidebar-nav">
-      <div class="sidebar-section">Menu</div>
-      <a href="<?= $dashUrl ?>" class="sidebar-link">
-        <i class="fa-solid fa-gauge-high"></i> Dashboard
-      </a>
-      <?php if ($role === 'client'): ?>
-        <a href="<?= APP_URL ?>/client/post_tender.php" class="sidebar-link">
-          <i class="fa-solid fa-plus"></i> Post a Tender
-        </a>
-        <a href="<?= APP_URL ?>/client/my_tenders.php" class="sidebar-link active">
-          <i class="fa-solid fa-folder-open"></i> My Tenders
-        </a>
-      <?php else: ?>
-        <a href="<?= APP_URL ?>/agency/browse_tenders.php" class="sidebar-link">
-          <i class="fa-solid fa-magnifying-glass"></i> Browse Tenders
-        </a>
-        <a href="<?= APP_URL ?>/agency/my_bids.php" class="sidebar-link active">
-          <i class="fa-solid fa-file-invoice"></i> My Bids
-        </a>
-      <?php endif; ?>
+  <div class="main-content">
 
-      <div class="sidebar-section">Account</div>
-      <a href="<?= APP_URL ?>/notifications.php" class="sidebar-link">
-        <i class="fa-solid fa-bell"></i> Notifications
-        <?php if ($notifCount > 0): ?>
-          <span class="link-badge"><?= $notifCount ?></span>
-        <?php endif; ?>
-      </a>
-      <?php if (!$isPrem): ?>
-        <a href="<?= APP_URL ?>/upgrade.php" class="sidebar-link link-pro">
-          <i class="fa-solid fa-crown"></i> Upgrade to Premium
-        </a>
-      <?php endif; ?>
-    </nav>
-
-    <div class="sidebar-foot">
-      <form method="POST" action="<?= APP_URL ?>/api/auth.php">
-        <?= csrfField() ?>
-        <input type="hidden" name="action" value="logout">
-        <button type="submit" class="sidebar-logout">
-          <i class="fa-solid fa-right-from-bracket"></i> Logout
+    <header class="topbar">
+      <div class="topbar-left">
+        <button class="topbar-toggle" id="sidebarToggle" aria-label="Toggle menu">
+          <i data-lucide="menu" style="width:20px;height:20px;"></i>
         </button>
-      </form>
-    </div>
-  </aside>
-
-  <!-- ── Main ───────────────────────────────────────────────────────────── -->
-  <div class="dash-main">
-    <div class="dash-topbar">
-      <div>
-        <h1 class="topbar-title">Deal Status</h1>
-        <p class="topbar-sub">Deal #<?= $deal['id'] ?> &middot; <?= e($deal['tender_title']) ?></p>
+        <?php require __DIR__ . '/includes/topbar-brand.php'; ?>
+        <div class="gd-topbar-head">
+          <div class="gd-topbar-eyebrow"><span class="gd-eye-dot"></span> Deal Tracker</div>
+          <h1 class="gd-topbar-title">Deal Status <span class="gd-topbar-accent">/</span> <em>#<?= $deal['id'] ?> · <?= e($deal['tender_title']) ?></em></h1>
+        </div>
       </div>
-      <a href="<?= $backUrl ?>" class="btn btn-secondary">
-        <i class="fa-solid fa-arrow-left"></i> Back
-      </a>
-    </div>
+      <div class="topbar-right">
+        <a href="<?= APP_URL ?>/notifications.php" class="topbar-icon-btn" title="Notifications" style="position:relative;">
+          <i data-lucide="bell" style="width:20px;height:20px;"></i>
+          <?php if ($notifCount > 0): ?>
+          <span style="position:absolute;top:4px;right:4px;width:8px;height:8px;background:var(--danger);border-radius:50%;border:2px solid white;"></span>
+          <?php endif; ?>
+        </a>
+        <a href="<?= $backUrl ?>" class="btn btn-outline btn-sm hide-on-mobile">
+          <i data-lucide="arrow-left" style="width:14px;height:14px;"></i> Back
+        </a>
+        <?php require __DIR__ . '/includes/topbar-user.php'; ?>
+      </div>
+    </header>
 
-    <div class="dash-content">
+    <div class="page-content">
 
       <?php if ($flash): ?>
         <div class="alert alert-<?= e($flash['type']) ?>"><?= e($flash['message']) ?></div>
       <?php endif; ?>
 
-      <!-- ── Stage tracker ──────────────────────────────────────────────── -->
+      <!-- ── Stage tracker (simplified 2-step) ──────────────────────────── -->
       <div class="stage-track">
         <?php
+        // Simplified flow: just acknowledge that the bid is accepted & awarded.
+        // The GooseDock team handles the rest offline (admin approval, payment, reveal).
         $stages = [
-            1 => ['label' => 'Bid Accepted',       'icon' => 'fa-circle-check'],
-            2 => ['label' => 'Admin Approved',      'icon' => 'fa-shield-check'],
-            3 => ['label' => 'Your Payment',        'icon' => 'fa-credit-card'],
-            4 => ['label' => 'Other Party Pays',    'icon' => 'fa-handshake'],
-            5 => ['label' => 'Identities Revealed', 'icon' => 'fa-eye'],
+            1 => ['label' => 'Bid Accepted', 'icon' => 'fa-circle-check'],
+            2 => ['label' => 'Bid Awarded',  'icon' => 'fa-trophy'],
         ];
         foreach ($stages as $n => $s):
-          $isDone   = $revealed ? true : ($stage > $n);
-          $isActive = !$revealed && ($stage === $n);
+          // Step 1 = always done (user has reached this page → bid was accepted).
+          // Step 2 = active (final visible state; team contacts user from here).
+          $isDone   = ($n === 1);
+          $isActive = ($n === 2);
         ?>
           <div class="stage-step <?= $isDone ? 'done' : '' ?> <?= $isActive ? 'active' : '' ?>">
             <div class="ss-bubble">
               <?php if ($isDone): ?>
                 <i class="fa-solid fa-check"></i>
-              <?php elseif ($isActive): ?>
-                <?= $n ?>
+              <?php elseif ($n === 2): ?>
+                <i class="fa-solid fa-trophy" style="font-size:.95rem"></i>
               <?php else: ?>
                 <?= $n ?>
               <?php endif; ?>
@@ -261,53 +606,64 @@ CSS;
       <div class="deal-summary">
         <div class="ds-head">
           <div>
-            <div style="font-size:.7rem;text-transform:uppercase;letter-spacing:.5px;color:var(--muted);margin-bottom:3px;">
-              <i class="fa-solid fa-file-contract" style="margin-right:4px;"></i>Tender
+            <div class="ds-eyebrow">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+              Tender
             </div>
             <div class="ds-title"><?= e($deal['tender_title']) ?></div>
           </div>
           <span class="deal-id-chip">
-            <i class="fa-solid fa-hashtag"></i>Deal <?= $deal['id'] ?>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="width:11px;height:11px"><line x1="4" y1="9" x2="20" y2="9"/><line x1="4" y1="15" x2="20" y2="15"/><line x1="10" y1="3" x2="8" y2="21"/><line x1="16" y1="3" x2="14" y2="21"/></svg>
+            Deal <?= $deal['id'] ?>
           </span>
         </div>
         <div class="ds-grid">
-          <div>
-            <div class="ds-item-label">Location</div>
+          <div class="ds-item">
+            <div class="ds-item-label">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+              Location
+            </div>
             <div class="ds-item-val">
-              <i class="fa-solid fa-location-dot" style="color:var(--muted);margin-right:3px;"></i>
-              <?= e($deal['city']) ?>, <?= e($deal['state']) ?>
+              <?= e($deal['city']) ?><?= $deal['state'] ? ', ' . e($deal['state']) : '' ?><?= !empty($deal['pincode']) ? ' - ' . e($deal['pincode']) : '' ?>
             </div>
           </div>
-          <div>
-            <div class="ds-item-label">Contract Value</div>
-            <div class="ds-item-val" style="color:var(--gold);font-size:1.05rem;">
-              &#8377;<?= number_format((float)$deal['quoted_price']) ?>
+          <div class="ds-item">
+            <div class="ds-item-label">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12"/><path d="M6 8h12"/><path d="m6 13 8.5 8"/><path d="M6 13h3"/><path d="M9 13c6.667 0 6.667-10 0-10"/></svg>
+              Contract Value
+            </div>
+            <div class="ds-item-val ds-money">
+              ₹<?= number_format(calculateEffectiveBidTotal($deal['quoted_price'], $deal['gst_inclusive'] ?? 0)) ?>
             </div>
           </div>
           <?php if ($myComm): ?>
-          <div>
-            <div class="ds-item-label">Your Commission (<?= $myComm['rate_pct'] ?>%)</div>
-            <div class="ds-item-val">&#8377;<?= number_format((float)$myComm['amount']) ?></div>
+          <div class="ds-item">
+            <div class="ds-item-label">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="5" x2="5" y2="19"/><circle cx="6.5" cy="6.5" r="2.5"/><circle cx="17.5" cy="17.5" r="2.5"/></svg>
+              Your Commission (<?= $myComm['rate_pct'] ?>%)
+            </div>
+            <div class="ds-item-val">₹<?= number_format((float)$myComm['amount']) ?></div>
           </div>
           <?php endif; ?>
-          <div>
-            <div class="ds-item-label">Status</div>
+          <div class="ds-item">
+            <div class="ds-item-label">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+              Status
+            </div>
             <div class="ds-item-val">
-              <?php if ($revealed): ?>
-                <span style="color:var(--success);"><i class="fa-solid fa-circle-check"></i> Deal Complete</span>
-              <?php elseif ($stage === 1): ?>
-                <span style="color:var(--gold);"><i class="fa-solid fa-clock"></i> Awaiting Approval</span>
-              <?php elseif ($stage === 2): ?>
-                <span style="color:var(--accent);"><i class="fa-solid fa-credit-card"></i> Payment Due</span>
-              <?php else: ?>
-                <span style="color:var(--accent);"><i class="fa-solid fa-hourglass-half"></i> Waiting Other Party</span>
-              <?php endif; ?>
+              <span class="ds-status-pill emerald">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" style="width:11px;height:11px"><polyline points="20 6 9 17 4 12"/></svg>
+                Deal Done
+              </span>
             </div>
           </div>
           <?php if ($revealed): ?>
-          <div>
-            <div class="ds-item-label">Revealed On</div>
-            <div class="ds-item-val" style="color:var(--success);">
+          <div class="ds-item">
+            <div class="ds-item-label">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+              Revealed On
+            </div>
+            <div class="ds-item-val" style="color:#059669">
               <?= date('d M Y', strtotime($deal['revealed_at'])) ?>
             </div>
           </div>
@@ -315,193 +671,370 @@ CSS;
         </div>
       </div>
 
-      <!-- ═══════════════════════════════════════════════════════════════ -->
-      <?php if ($stage === 1): ?>
-      <!-- ── STAGE 1: Awaiting admin approval ───────────────────────── -->
-      <div class="wait-card">
-        <div class="wait-icon" style="color:var(--gold);">
-          <i class="fa-solid fa-clock-rotate-left"></i>
-        </div>
-        <h3>Awaiting Admin Approval</h3>
-        <p>The GooseDock team is reviewing this deal. You'll receive an email with commission payment
-           instructions once approved — typically within 24 hours.</p>
-      </div>
-      <div class="alert" style="background:#fef3c7;border-color:#f59e0b;color:#92400e;display:flex;gap:10px;align-items:flex-start;">
-        <i class="fa-solid fa-lightbulb fa-lg" style="margin-top:1px;flex-shrink:0;"></i>
-        <div>
-          <strong>While you wait —</strong> prepare your bank details or UPI for a quick payment once admin approves.
-          Commission is <?= COMMISSION_PREMIUM_PCT ?>% (Premium) or <?= COMMISSION_NORMAL_PCT ?>% (Normal plan) of the contract value.
-        </div>
-      </div>
+      <!-- ── Award Certificate — celebratory bid-awarded panel ─────────── -->
+      <div class="award-card">
+        <!-- decorative corner ribbons -->
+        <span class="award-corner award-corner-tl"></span>
+        <span class="award-corner award-corner-tr"></span>
+        <span class="award-corner award-corner-bl"></span>
+        <span class="award-corner award-corner-br"></span>
 
-      <?php elseif ($stage === 2): ?>
-      <!-- ── STAGE 2: Commission payment due ────────────────────────── -->
-      <div class="pay-box">
-        <div class="pb-pretitle"><i class="fa-solid fa-indian-rupee-sign" style="margin-right:4px;"></i>Your Commission Due</div>
-        <?php if ($myComm): ?>
-          <div class="pb-amount">&#8377;<?= number_format((float)$myComm['amount']) ?></div>
-          <div class="pb-rate">
-            <?= $myComm['rate_pct'] ?>% of contract value &nbsp;·&nbsp; &#8377;<?= number_format((float)$deal['quoted_price']) ?>
+        <!-- top ribbon -->
+        <div class="award-ribbon">
+          <i class="fa-solid fa-medal"></i>
+          <span>Officially Awarded</span>
+          <i class="fa-solid fa-medal"></i>
+        </div>
+
+        <!-- trophy hero -->
+        <div class="award-trophy-wrap">
+          <div class="award-trophy-halo"></div>
+          <div class="award-trophy">
+            <i class="fa-solid fa-trophy"></i>
           </div>
-        <?php endif; ?>
-        <p style="font-size:.86rem;opacity:.82;margin-bottom:16px;">
-          Pay your commission using any method below, then send the payment screenshot to us.
-          Identity reveal happens automatically once both parties have paid.
+          <div class="award-confetti" aria-hidden="true">
+            <span style="--c:#c0654a;--d:-90px;--r:-22deg"></span>
+            <span style="--c:#2c6a54;--d:-60px;--r:14deg"></span>
+            <span style="--c:#fbbf24;--d:-30px;--r:-8deg"></span>
+            <span style="--c:#c0654a;--d:30px;--r:18deg"></span>
+            <span style="--c:#2c6a54;--d:60px;--r:-12deg"></span>
+            <span style="--c:#fbbf24;--d:90px;--r:24deg"></span>
+          </div>
+        </div>
+
+        <div class="award-kicker">
+          <span class="award-kicker-dot"></span> Deal #<?= (int)$deal['id'] ?> · Awarded
+        </div>
+        <h2 class="award-title">Congratulations!</h2>
+        <p class="award-subtitle">
+          Your <?= $role === 'agency' ? 'bid' : 'tender' ?> has been <strong>successfully matched</strong>
+          <?php if ($role === 'agency'): ?>and awarded to your agency.<?php else: ?>with the winning agency.<?php endif; ?>
         </p>
-        <div class="pay-methods">
-          <div class="pay-method">
-            <div class="pm-icon"><i class="fa-solid fa-mobile-screen"></i></div>
-            <div class="pm-label">UPI</div>
-            <div class="pm-val"><?= e(ADMIN_UPI) ?></div>
+
+        <!-- "What's Next" timeline -->
+        <div class="award-next">
+          <div class="award-next-head">
+            <span class="award-next-bar"></span>
+            <span class="award-next-label">What Happens Next</span>
+            <span class="award-next-bar"></span>
           </div>
-          <div class="pay-method">
-            <div class="pm-icon"><i class="fa-brands fa-whatsapp"></i></div>
-            <div class="pm-label">WhatsApp</div>
-            <div class="pm-val"><?= e(ADMIN_WHATSAPP) ?></div>
-          </div>
-          <div class="pay-method">
-            <div class="pm-icon"><i class="fa-solid fa-envelope"></i></div>
-            <div class="pm-label">Email</div>
-            <div class="pm-val"><?= e(ADMIN_EMAIL) ?></div>
-          </div>
-        </div>
-      </div>
-
-      <div class="pay-steps">
-        <div class="ps-title">
-          <i class="fa-solid fa-list-ol" style="color:var(--accent);"></i> How to Pay
-        </div>
-        <ol class="ps-list">
-          <li>
-            <span class="ps-num">1</span>
-            <span>Transfer <strong>&#8377;<?= $myComm ? number_format((float)$myComm['amount']) : '—' ?></strong> via UPI to <strong><?= e(ADMIN_UPI) ?></strong> or bank transfer.</span>
-          </li>
-          <li>
-            <span class="ps-num">2</span>
-            <span>Take a screenshot or save the transaction ID.</span>
-          </li>
-          <li>
-            <span class="ps-num">3</span>
-            <span>Send it to <strong><?= e(ADMIN_WHATSAPP) ?></strong> (WhatsApp) or <strong><?= e(ADMIN_EMAIL) ?></strong> with Deal # <strong>#<?= $deal['id'] ?></strong>.</span>
-          </li>
-          <li>
-            <span class="ps-num">4</span>
-            <span>Team will confirm within a few hours and mark your payment — identities are revealed once both sides pay.</span>
-          </li>
-        </ol>
-      </div>
-
-      <?php elseif ($stage === 3): ?>
-      <!-- ── STAGE 3: Your payment confirmed, waiting for other party ── -->
-      <div class="alert alert-success" style="display:flex;align-items:flex-start;gap:10px;">
-        <i class="fa-solid fa-circle-check fa-lg" style="margin-top:1px;flex-shrink:0;"></i>
-        <div>
-          <strong>Your payment has been confirmed!</strong><br>
-          Now waiting for the <?= $otherLabel ?> to complete their commission payment.
-          Identities will be revealed automatically once both payments are received.
-        </div>
-      </div>
-      <div class="wait-card">
-        <div class="wait-icon" style="color:var(--accent);">
-          <i class="fa-solid fa-hourglass-half"></i>
-        </div>
-        <h3>Waiting for the <?= ucfirst($otherLabel) ?></h3>
-        <p>The <?= $otherLabel ?> has been notified and is arranging their commission payment.
-           You'll receive an email the moment both commissions are confirmed and identities are revealed.</p>
-      </div>
-
-      <?php else: ?>
-      <!-- ── STAGE 4: Both paid — identities revealed ────────────────── -->
-      <div class="deal-complete-strip">
-        <i class="fa-solid fa-party-horn fa-lg" style="flex-shrink:0;"></i>
-        <div>
-          <strong>Deal Complete!</strong>
-          Both commissions paid and identities revealed on <?= date('d M Y', strtotime($deal['revealed_at'])) ?>.
-          Your contract now proceeds directly between both parties.
-        </div>
-      </div>
-
-      <?php if ($role === 'client'): ?>
-        <div class="reveal-card">
-          <div class="reveal-head">
-            <div class="reveal-head-title">
-              <i class="fa-solid fa-building-shield"></i> Your Security Agency — Contact Details
+          <div class="award-next-grid">
+            <div class="award-next-item">
+              <span class="award-next-ico"><i class="fa-solid fa-headset"></i></span>
+              <strong>Team Will Reach Out</strong>
+              <span>A GooseDock specialist will contact you within 24 hours.</span>
             </div>
-            <div class="reveal-head-sub">
-              You may now contact your agency directly to finalise the contract.
+            <div class="award-next-item">
+              <span class="award-next-ico"><i class="fa-solid fa-handshake-angle"></i></span>
+              <strong>Engagement Kickoff</strong>
+              <span>We coordinate introductions and contractual handover for both parties.</span>
+            </div>
+            <div class="award-next-item">
+              <span class="award-next-ico"><i class="fa-solid fa-shield-halved"></i></span>
+              <strong>Backed by GooseDock</strong>
+              <span>Verified, anonymous-to-signed handover &mdash; with full platform protection.</span>
             </div>
           </div>
-          <div class="reveal-body">
-            <table class="contact-table">
-              <tr>
-                <td>Agency Name</td>
-                <td><?= e($deal['agency_name']) ?></td>
-              </tr>
-              <tr>
-                <td>Contact Person</td>
-                <td><?= e($deal['agency_name_contact']) ?></td>
-              </tr>
-              <tr>
-                <td>Email</td>
-                <td><a href="mailto:<?= e($deal['agency_email']) ?>" style="color:var(--accent);"><?= e($deal['agency_email']) ?></a></td>
-              </tr>
-              <tr>
-                <td>Phone</td>
-                <td><a href="tel:<?= e($deal['agency_phone']) ?>" style="color:var(--accent);"><?= e($deal['agency_phone']) ?></a></td>
-              </tr>
-              <tr>
-                <td>City</td>
-                <td><?= e($deal['agency_city']) ?></td>
-              </tr>
-              <tr>
-                <td>PSARA License</td>
-                <td><?= e($deal['license_no']) ?></td>
-              </tr>
-            </table>
-          </div>
         </div>
 
-      <?php else: ?>
-        <div class="reveal-card">
-          <div class="reveal-head">
-            <div class="reveal-head-title">
-              <i class="fa-solid fa-building"></i> Your Client — Contact Details
-            </div>
-            <div class="reveal-head-sub">
-              You may now contact your client directly to finalise the contract.
-            </div>
-          </div>
-          <div class="reveal-body">
-            <table class="contact-table">
-              <tr>
-                <td>Company</td>
-                <td><?= e($deal['company_name']) ?></td>
-              </tr>
-              <tr>
-                <td>Contact Person</td>
-                <td><?= e($deal['contact_person']) ?></td>
-              </tr>
-              <tr>
-                <td>Email</td>
-                <td><a href="mailto:<?= e($deal['client_email']) ?>" style="color:var(--accent);"><?= e($deal['client_email']) ?></a></td>
-              </tr>
-              <tr>
-                <td>Phone</td>
-                <td><a href="tel:<?= e($deal['client_phone']) ?>" style="color:var(--accent);"><?= e($deal['client_phone']) ?></a></td>
-              </tr>
-              <tr>
-                <td>GST No.</td>
-                <td><?= e($deal['gst_no'] ?: '—') ?></td>
-              </tr>
-            </table>
-          </div>
+        <!-- contact strip -->
+        <div class="award-contact">
+          <span class="award-contact-lbl">Need help sooner?</span>
+          <a class="award-contact-pill award-contact-wa" href="https://wa.me/<?= preg_replace('/[^0-9]/', '', ADMIN_WHATSAPP) ?>" target="_blank" rel="noopener">
+            <i class="fa-brands fa-whatsapp"></i> WhatsApp
+          </a>
+          <a class="award-contact-pill award-contact-em" href="mailto:<?= e(ADMIN_EMAIL) ?>">
+            <i class="fa-solid fa-envelope"></i> <?= e(ADMIN_EMAIL) ?>
+          </a>
         </div>
-      <?php endif; ?>
+      </div>
 
-      <?php endif; ?>
+      <style>
+        /* ── Award certificate — celebratory bid-awarded panel ───────── */
+        .award-card{
+          position:relative;
+          background:
+            radial-gradient(circle at 12% 8%, rgba(192,101,74,.08) 0%, transparent 38%),
+            radial-gradient(circle at 88% 92%, rgba(44,106,84,.08) 0%, transparent 42%),
+            linear-gradient(180deg, #fffbf2 0%, #ffffff 100%);
+          border:1px solid rgba(44,106,84,.18);
+          border-left:3px solid #2c6a54;
+          padding:64px 30px 36px;
+          margin-bottom:22px;
+          box-shadow:
+            0 18px 40px rgba(44,106,84,.12),
+            0 4px 10px rgba(0,0,0,.05),
+            inset 0 1px 0 rgba(255,255,255,.85);
+          overflow:hidden;
+          text-align:center;
+        }
+        .award-card::before{
+          content:'';position:absolute;top:0;left:0;right:0;height:4px;
+          background:linear-gradient(90deg, #2c6a54 0%, #fbbf24 35%, #c0654a 65%, #2c6a54 100%);
+          background-size:200% 100%;
+          animation:awardShimmer 8s linear infinite;
+        }
+        @keyframes awardShimmer{
+          0%{background-position:0% 0}
+          100%{background-position:200% 0}
+        }
+        .award-card::after{
+          content:'';position:absolute;inset:0;pointer-events:none;
+          background-image:
+            radial-gradient(circle, rgba(44,106,84,.05) 1px, transparent 1px);
+          background-size:22px 22px;
+          opacity:.5;
+          mask-image:radial-gradient(ellipse at center, rgba(0,0,0,.9) 0%, transparent 75%);
+        }
+        .award-card > *{position:relative;z-index:1}
 
-    </div><!-- /dash-content -->
-  </div><!-- /dash-main -->
-</div><!-- /dash-layout -->
+        /* decorative corner brackets */
+        .award-corner{
+          position:absolute;width:22px;height:22px;border:2px solid rgba(192,101,74,.4);
+          z-index:2;pointer-events:none;
+        }
+        .award-corner-tl{top:14px;left:14px;border-right:0;border-bottom:0}
+        .award-corner-tr{top:14px;right:14px;border-left:0;border-bottom:0}
+        .award-corner-bl{bottom:14px;left:14px;border-right:0;border-top:0}
+        .award-corner-br{bottom:14px;right:14px;border-left:0;border-top:0}
+
+        /* top ribbon */
+        .award-ribbon{
+          position:absolute;top:18px;left:50%;transform:translateX(-50%);
+          display:inline-flex;align-items:center;gap:9px;
+          padding:5px 18px;
+          background:linear-gradient(180deg, #fbbf24 0%, #c89a1c 100%);
+          color:#3b2606;
+          font-family:'Plus Jakarta Sans',sans-serif;font-size:.62rem;font-weight:900;
+          letter-spacing:1.8px;text-transform:uppercase;
+          border:1px solid rgba(140,90,10,.4);
+          border-radius:0;
+          box-shadow:
+            0 6px 14px rgba(192,148,30,.45),
+            inset 0 1px 0 rgba(255,255,255,.5),
+            inset 0 -1px 0 rgba(0,0,0,.18);
+          z-index:3;
+          white-space:nowrap;
+        }
+        .award-ribbon i{font-size:.85rem;color:#3b2606;filter:drop-shadow(0 1px 0 rgba(255,255,255,.4))}
+
+        /* trophy hero */
+        .award-trophy-wrap{
+          position:relative;margin:6px auto 20px;
+          width:118px;height:118px;
+          display:flex;align-items:center;justify-content:center;
+        }
+        .award-trophy-halo{
+          position:absolute;inset:-10px;border-radius:50%;
+          background:radial-gradient(circle, rgba(251,191,36,.45) 0%, rgba(251,191,36,0) 65%);
+          animation:awardHaloPulse 3s ease-in-out infinite;
+        }
+        @keyframes awardHaloPulse{
+          0%,100%{transform:scale(1);opacity:.7}
+          50%{transform:scale(1.12);opacity:1}
+        }
+        .award-trophy{
+          position:relative;
+          width:94px;height:94px;border-radius:50%;
+          display:flex;align-items:center;justify-content:center;
+          background:
+            radial-gradient(circle at 30% 28%, #ffd966 0%, #f4a91d 40%, #b97607 100%);
+          color:#5a2f02;
+          font-size:2.4rem;
+          border:2px solid rgba(91,49,3,.45);
+          box-shadow:
+            0 16px 32px rgba(192,101,74,.35),
+            0 4px 8px rgba(0,0,0,.12),
+            inset 0 3px 0 rgba(255,255,255,.45),
+            inset 0 -3px 0 rgba(0,0,0,.22);
+          transform:perspective(220px) rotateX(8deg);
+          animation:awardTrophyIn .9s cubic-bezier(.34,1.42,.64,1) .1s both;
+        }
+        @keyframes awardTrophyIn{
+          0%{opacity:0;transform:perspective(220px) rotateX(8deg) scale(.4) rotate(-12deg)}
+          60%{opacity:1;transform:perspective(220px) rotateX(8deg) scale(1.12) rotate(6deg)}
+          100%{opacity:1;transform:perspective(220px) rotateX(8deg) scale(1) rotate(0)}
+        }
+        .award-trophy i{filter:drop-shadow(0 2px 3px rgba(0,0,0,.25));position:relative;z-index:1}
+        .award-trophy::before{
+          content:'';position:absolute;top:8px;left:18px;
+          width:24px;height:14px;border-radius:50%;
+          background:radial-gradient(ellipse, rgba(255,255,255,.6) 0%, rgba(255,255,255,0) 70%);
+          z-index:0;
+        }
+
+        /* confetti dots */
+        .award-confetti{position:absolute;inset:0;pointer-events:none}
+        .award-confetti span{
+          position:absolute;top:50%;left:50%;
+          width:8px;height:14px;
+          background:var(--c);
+          transform:translate(calc(var(--d) - 4px), -7px) rotate(var(--r));
+          opacity:0;
+          animation:awardConfetti 1.2s cubic-bezier(.4,0,.2,1) .35s forwards;
+          border-radius:1px;
+        }
+        @keyframes awardConfetti{
+          0%{opacity:0;transform:translate(-4px, -7px) rotate(0)}
+          40%{opacity:1}
+          100%{opacity:.85;transform:translate(calc(var(--d) - 4px), calc(-7px - 24px)) rotate(var(--r))}
+        }
+
+        /* headings */
+        .award-kicker{
+          display:inline-flex;align-items:center;gap:7px;
+          padding:5px 13px;margin-bottom:14px;
+          background:rgba(192,101,74,.08);
+          border:1px solid rgba(192,101,74,.3);
+          font-family:'Plus Jakarta Sans',sans-serif;font-size:.6rem;font-weight:800;
+          color:#c0654a;letter-spacing:1.6px;text-transform:uppercase;
+        }
+        .award-kicker-dot{
+          width:6px;height:6px;border-radius:50%;background:#c0654a;
+          box-shadow:0 0 8px rgba(192,101,74,.7);
+          animation:awardDotPulse 1.6s ease-in-out infinite;
+        }
+        @keyframes awardDotPulse{
+          0%,100%{transform:scale(1);opacity:1}
+          50%{transform:scale(1.4);opacity:.6}
+        }
+        .award-title{
+          font-family:'Plus Jakarta Sans',sans-serif;
+          font-size:clamp(1.6rem, 3.4vw, 2.2rem);
+          font-weight:900;letter-spacing:-.8px;line-height:1.1;
+          background:linear-gradient(180deg, #2c6a54 0%, #1d4a3a 100%);
+          -webkit-background-clip:text;-webkit-text-fill-color:transparent;
+          background-clip:text;color:#2c6a54;
+          margin:0 0 10px;
+        }
+        .award-subtitle{
+          font-family:'Inter',sans-serif;
+          font-size:1rem;line-height:1.55;
+          color:rgba(26,20,20,.7);
+          max-width:540px;margin:0 auto 32px;
+        }
+        .award-subtitle strong{color:#2c6a54;font-weight:700}
+
+        /* "What's Next" */
+        .award-next{margin:30px auto 24px;max-width:780px}
+        .award-next-head{
+          display:flex;align-items:center;gap:14px;
+          margin-bottom:20px;
+        }
+        .award-next-bar{
+          flex:1;height:1px;
+          background:linear-gradient(90deg, transparent, rgba(44,106,84,.3) 50%, transparent);
+        }
+        .award-next-label{
+          font-family:'Plus Jakarta Sans',sans-serif;font-size:.62rem;font-weight:800;
+          letter-spacing:2px;text-transform:uppercase;color:#2c6a54;
+          white-space:nowrap;
+        }
+        .award-next-grid{
+          display:grid;grid-template-columns:repeat(3, 1fr);gap:14px;
+          text-align:left;
+        }
+        .award-next-item{
+          position:relative;
+          background:#fff;
+          border:1px solid rgba(44,106,84,.15);
+          border-left:3px solid #c0654a;
+          padding:16px 16px 14px;
+          box-shadow:0 4px 10px rgba(44,106,84,.06), inset 0 1px 0 rgba(255,255,255,.8);
+          transition:transform .25s cubic-bezier(.4,0,.2,1), box-shadow .25s;
+        }
+        .award-next-item:hover{
+          transform:translateY(-2px);
+          box-shadow:0 8px 18px rgba(44,106,84,.12), inset 0 1px 0 rgba(255,255,255,.8);
+        }
+        .award-next-item:nth-child(2){border-left-color:#fbbf24}
+        .award-next-item:nth-child(3){border-left-color:#2c6a54}
+        .award-next-ico{
+          display:inline-flex;align-items:center;justify-content:center;
+          width:34px;height:34px;
+          background:radial-gradient(circle at 30% 28%, #c0654a, #8a3f2a 100%);
+          color:#fffbf2;font-size:.92rem;
+          margin-bottom:10px;
+          box-shadow:0 4px 10px rgba(192,101,74,.35), inset 0 1px 0 rgba(255,255,255,.25);
+        }
+        .award-next-item:nth-child(2) .award-next-ico{
+          background:radial-gradient(circle at 30% 28%, #fbbf24, #b88410 100%);
+          color:#3b2606;
+          box-shadow:0 4px 10px rgba(192,148,30,.4), inset 0 1px 0 rgba(255,255,255,.35);
+        }
+        .award-next-item:nth-child(3) .award-next-ico{
+          background:radial-gradient(circle at 30% 28%, #2c6a54, #1d4a3a 100%);
+          color:#fffbf2;
+          box-shadow:0 4px 10px rgba(44,106,84,.4), inset 0 1px 0 rgba(255,255,255,.2);
+        }
+        .award-next-item strong{
+          display:block;
+          font-family:'Plus Jakarta Sans',sans-serif;font-size:.86rem;font-weight:800;
+          color:#1a1414;letter-spacing:-.2px;
+          margin-bottom:4px;
+        }
+        .award-next-item span{
+          display:block;
+          font-family:'Inter',sans-serif;font-size:.78rem;line-height:1.5;
+          color:rgba(26,20,20,.6);
+        }
+
+        /* Contact strip */
+        .award-contact{
+          display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap;
+          margin-top:22px;padding-top:22px;
+          border-top:1px dashed rgba(44,106,84,.18);
+        }
+        .award-contact-lbl{
+          font-family:'Plus Jakarta Sans',sans-serif;font-size:.7rem;font-weight:700;
+          color:rgba(26,20,20,.55);letter-spacing:.5px;
+        }
+        .award-contact-pill{
+          display:inline-flex;align-items:center;gap:7px;
+          padding:8px 14px;
+          font-family:'Plus Jakarta Sans',sans-serif;font-size:.74rem;font-weight:800;
+          letter-spacing:.5px;text-decoration:none;
+          border:1px solid;
+          transition:all .22s cubic-bezier(.4,0,.2,1);
+        }
+        .award-contact-pill i{font-size:.92rem}
+        .award-contact-wa{
+          background:#fff;color:#128c4f;border-color:rgba(18,140,79,.35);
+          box-shadow:0 3px 8px rgba(18,140,79,.12);
+        }
+        .award-contact-wa:hover{
+          background:#128c4f;color:#fff;border-color:#128c4f;
+          transform:translateY(-1px);
+          box-shadow:0 6px 14px rgba(18,140,79,.4);
+        }
+        .award-contact-em{
+          background:#fff;color:#2c6a54;border-color:rgba(44,106,84,.35);
+          box-shadow:0 3px 8px rgba(44,106,84,.1);
+        }
+        .award-contact-em:hover{
+          background:#2c6a54;color:#fff;border-color:#2c6a54;
+          transform:translateY(-1px);
+          box-shadow:0 6px 14px rgba(44,106,84,.35);
+        }
+
+        @media (max-width: 640px){
+          .award-card{padding:54px 18px 28px}
+          .award-ribbon{font-size:.56rem;padding:4px 14px;letter-spacing:1.2px}
+          .award-trophy-wrap{width:96px;height:96px;margin-bottom:14px}
+          .award-trophy{width:76px;height:76px;font-size:2rem}
+          .award-next-grid{grid-template-columns:1fr;gap:10px}
+          .award-corner{width:16px;height:16px}
+          .award-contact{flex-direction:column;gap:8px}
+          .award-contact-pill{width:100%;justify-content:center}
+        }
+      </style>
+
+
+    </div><!-- /page-content -->
+  </div><!-- /main-content -->
+</div><!-- /app-shell -->
+<script src="<?= APP_URL ?>/assets/js/main.js"></script>
+<script>if (typeof lucide !== 'undefined') lucide.createIcons();</script>
 </body>
 </html>
+

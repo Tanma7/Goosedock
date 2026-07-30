@@ -1,5 +1,5 @@
 /**
- * SecureBid — Auth page JS
+ * GooseDock — Auth page JS
  * Tab switching + client-side validation
  */
 

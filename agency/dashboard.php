@@ -41,8 +41,8 @@ $stmt->execute([$uid]); $pendingBids = (int)$stmt->fetchColumn();
 $stmt = $db->prepare("SELECT COUNT(*) FROM accepted_deals WHERE agency_id = ?");
 $stmt->execute([$uid]); $dealsDone = (int)$stmt->fetchColumn();
 
-/* ── Monthly bid usage (active bids only — withdrawn/rejected/cancelled-tender bids excluded) ── */
-$monthUsed = countActiveBidsThisMonth($uid);
+/* ── Monthly bid usage (permanent free-slot consumption — withdrawals do NOT refund) ── */
+$monthUsed = bidsUsedThisMonth($uid);
 $pct = $isPrem ? 0 : min(100, (int)(($monthUsed / NORMAL_BID_LIMIT) * 100));
 
 /* ── Agency profile data + GooseDock Score ────────────────── */
@@ -225,6 +225,25 @@ $activeNav = 'dashboard';
   <!-- ── Main ───────────────────────────────────────────── -->
   <div class="main-content">
 
+    <!-- Topbar icon-button styling (the .nav-* CSS lives in the public header, not loaded here) -->
+    <style>
+      .topbar-right .nav-status,
+      .topbar-right .nav-blog {
+        position:relative; display:inline-flex; align-items:center; justify-content:center;
+        width:36px; height:36px; flex-shrink:0; padding:0;
+        background:#fff; border:1px solid rgba(26,20,20,.1); border-radius:50%;
+        color:rgba(26,20,20,.55); cursor:pointer; text-decoration:none;
+        transition:background .15s, border-color .15s, color .15s;
+      }
+      .topbar-right .nav-status:hover,
+      .topbar-right .nav-blog:hover {
+        background:rgba(44,106,84,.06); border-color:rgba(44,106,84,.25); color:#2c6a54;
+      }
+      .topbar-right .nav-blog svg { width:18px; height:18px; }
+      .topbar-right .gd-story-svg { width:24px; height:24px; }
+      .topbar-right .nav-tip { display:none !important; }
+      @media (max-width:560px) { .topbar-right .nav-blog { display:none; } }
+    </style>
     <!-- Topbar -->
     <header class="topbar">
       <div class="topbar-left">
@@ -235,9 +254,6 @@ $activeNav = 'dashboard';
         <div class="gd-topbar-head">
           <div class="gd-topbar-eyebrow"><span class="gd-eye-dot"></span> Agency Workspace</div>
           <h1 class="gd-topbar-title">Dashboard <span class="gd-topbar-accent">/</span> <em>Welcome back, <?= e($firstName) ?></em></h1>
-          <?php if ($agencyPin): ?>
-          <div style="margin-top:4px;"><?= agencyPinBadgeAssets() ?><?= agencyPinBadge($agencyPin, true) ?></div>
-          <?php endif; ?>
         </div>
       </div>
       <div class="topbar-right">
@@ -262,15 +278,7 @@ $activeNav = 'dashboard';
           <span class="nav-tip">Daily Updates</span>
         </button>
 
-        <!-- NOTIFICATION — round white capsule, matches homepage -->
-        <a href="<?= APP_URL ?>/notifications.php" class="nav-notif" aria-label="Notifications">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/>
-            <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>
-          </svg>
-          <?php if ($notifCount > 0): ?><span class="nav-notif-dot"></span><?php endif; ?>
-          <span class="nav-tip">Notifications</span>
-        </a>
+        <!-- (Notification bell is rendered once by includes/topbar-user.php below) -->
 
         <!-- BLOG — articles & insights, matches homepage -->
         <a href="<?= APP_URL ?>/blogs.php" class="nav-blog" aria-label="Our Blogs">
@@ -297,6 +305,8 @@ $activeNav = 'dashboard';
         <?= e($flash['message']) ?>
       </div>
       <?php endif; ?>
+
+      <?php require __DIR__ . '/../includes/verified-badge.php'; ?>
 
       <!-- Upgrade marquee ticker (free users only) -->
       <?php if (!$isPrem): ?>
@@ -535,849 +545,6 @@ $activeNav = 'dashboard';
         </style>
       </section>
 
-      <!-- ── Tender Budget Center ─────────────────────────── -->
-      <section class="dash-section tbc-section" style="margin-top:18px" id="tbc-wrap">
-
-        <!-- ▸ Header -->
-        <div class="tbc-hdr">
-          <div class="tbc-hdr-left">
-            <div class="tbc-hdr-icon"><i data-lucide="bar-chart-3"></i></div>
-            <div>
-              <div class="tbc-hdr-eyebrow"><span class="tbc-live-dot"></span> Live Budget Tracking</div>
-              <h2 class="tbc-hdr-title">Tender Budget Center</h2>
-              <p class="tbc-hdr-sub">Monitor budgets, your quotes, and competitive positioning across all active tenders.</p>
-            </div>
-          </div>
-          <div class="tbc-hdr-right">
-            <?php if (!empty($_tbcRows)): ?>
-            <button class="tbc-ins-trigger" onclick="tbcInsToggle()" aria-label="Toggle Budget Insights">
-              <i data-lucide="line-chart"></i>
-              <span>Budget Insights</span>
-              <?php if ($_tbcClosing > 0): ?><span class="tbc-ins-trigger-badge"><?= $_tbcClosing ?></span><?php endif; ?>
-            </button>
-            <?php endif; ?>
-            <div class="tbc-hdr-pool">
-              <div class="tbc-pool-lbl">Total Live Pool</div>
-              <div class="tbc-pool-val"><?= $_tbcActive > 0 ? tbcFmt($_tbcTotalBudget) : '—' ?></div>
-              <div class="tbc-pool-sub"><?= $_tbcActive ?> active tender<?= $_tbcActive !== 1 ? 's' : '' ?></div>
-            </div>
-          </div>
-        </div>
-
-        <!-- ▸ Filter Bar -->
-        <div class="tbc-filters">
-          <div class="tbc-search-wrap">
-            <i data-lucide="search" class="tbc-search-ico"></i>
-            <input type="text" id="tbc-search" class="tbc-search" placeholder="Search tender or city…">
-          </div>
-          <select class="tbc-sel" id="tbc-filter-status">
-            <option value="">All Status</option>
-            <option value="submitted">Submitted</option>
-            <option value="shortlisted">Shortlisted</option>
-            <option value="accepted">Won</option>
-            <option value="rejected">Lost</option>
-          </select>
-          <select class="tbc-sel" id="tbc-filter-budget">
-            <option value="">All Budgets</option>
-            <option value="high">High (₹10L+)</option>
-            <option value="med">Medium (₹2L–₹10L)</option>
-            <option value="low">Low (&lt;₹2L)</option>
-          </select>
-          <select class="tbc-sel" id="tbc-filter-sort">
-            <option value="deadline">Nearest Deadline</option>
-            <option value="budget_desc">Highest Budget</option>
-            <option value="budget_asc">Lowest Budget</option>
-            <option value="pct_desc">Highest Utilization</option>
-          </select>
-        </div>
-
-        <!-- ▸ 6 Summary Cards -->
-        <div class="tbc-cards">
-          <div class="tbc-card" style="--accent:#2c6a54">
-            <div class="tbc-card-icon" style="background:linear-gradient(135deg,rgba(44,106,84,.16),rgba(44,106,84,.06));color:#2c6a54"><i data-lucide="file-text"></i></div>
-            <div class="tbc-card-body">
-              <div class="tbc-card-val" data-tbc-count="<?= $_tbcActive ?>"><?= $_tbcActive ?></div>
-              <div class="tbc-card-lbl">Active Tenders</div>
-              <div class="tbc-card-hint"><?= $totalBids ?> total bids placed</div>
-            </div>
-            <div class="tbc-card-accent"></div>
-          </div>
-          <div class="tbc-card" style="--accent:#1e40af">
-            <div class="tbc-card-icon" style="background:linear-gradient(135deg,rgba(30,64,175,.14),rgba(30,64,175,.05));color:#1e40af"><i data-lucide="indian-rupee"></i></div>
-            <div class="tbc-card-body">
-              <div class="tbc-card-val"><?= $_tbcActive > 0 ? tbcFmt($_tbcTotalBudget) : '—' ?></div>
-              <div class="tbc-card-lbl">Total Tender Budget</div>
-              <div class="tbc-card-hint">Combined mid-point value</div>
-            </div>
-            <div class="tbc-card-accent" style="background:#1e40af"></div>
-          </div>
-          <div class="tbc-card" style="--accent:#c0654a">
-            <div class="tbc-card-icon" style="background:linear-gradient(135deg,rgba(192,101,74,.14),rgba(192,101,74,.05));color:#c0654a"><i data-lucide="target"></i></div>
-            <div class="tbc-card-body">
-              <div class="tbc-card-val"><?= $_tbcActive > 0 ? tbcFmt($_tbcTotalQuote) : '—' ?></div>
-              <div class="tbc-card-lbl">Your Potential Value</div>
-              <div class="tbc-card-hint">Total quoted across tenders</div>
-            </div>
-            <div class="tbc-card-accent" style="background:#c0654a"></div>
-          </div>
-          <div class="tbc-card" style="--accent:#d97706">
-            <div class="tbc-card-icon" style="background:linear-gradient(135deg,rgba(217,119,6,.14),rgba(217,119,6,.05));color:#d97706"><i data-lucide="trending-up"></i></div>
-            <div class="tbc-card-body">
-              <div class="tbc-card-val"><?= $_tbcActive > 0 ? tbcFmt($_tbcAvg) : '—' ?></div>
-              <div class="tbc-card-lbl">Avg Tender Budget</div>
-              <div class="tbc-card-hint">Per active tender</div>
-            </div>
-            <div class="tbc-card-accent" style="background:#d97706"></div>
-          </div>
-          <div class="tbc-card" style="--accent:#7c3aed">
-            <div class="tbc-card-icon" style="background:linear-gradient(135deg,rgba(124,58,237,.14),rgba(124,58,237,.05));color:#7c3aed"><i data-lucide="trophy"></i></div>
-            <div class="tbc-card-body">
-              <div class="tbc-card-val"><?= $_tbcHighest ? tbcFmt($_tbcHighestAmt) : '—' ?></div>
-              <div class="tbc-card-lbl">Highest Budget</div>
-              <div class="tbc-card-hint"><?= $_tbcHighest ? e(mb_strimwidth($_tbcHighest['title'], 0, 28, '…')) : 'No tenders yet' ?></div>
-            </div>
-            <div class="tbc-card-accent" style="background:#7c3aed"></div>
-          </div>
-          <div class="tbc-card<?= $_tbcClosing > 0 ? ' tbc-card--urgent' : '' ?>" style="--accent:<?= $_tbcClosing > 0 ? '#dc2626' : '#6b7280' ?>">
-            <div class="tbc-card-icon" style="background:<?= $_tbcClosing > 0 ? 'linear-gradient(135deg,rgba(220,38,38,.14),rgba(220,38,38,.05))' : 'linear-gradient(135deg,rgba(107,114,128,.12),rgba(107,114,128,.04))' ?>;color:<?= $_tbcClosing > 0 ? '#dc2626' : '#6b7280' ?>"><i data-lucide="alarm-clock"></i></div>
-            <div class="tbc-card-body">
-              <div class="tbc-card-val" data-tbc-count="<?= $_tbcClosing ?>"><?= $_tbcClosing ?></div>
-              <div class="tbc-card-lbl">Closing Soon</div>
-              <div class="tbc-card-hint"><?= $_tbcClosing > 0 ? 'Deadline within 3 days' : 'No urgent deadlines' ?></div>
-            </div>
-            <div class="tbc-card-accent"></div>
-          </div>
-        </div><!-- /tbc-cards -->
-
-        <!-- ▸ Body: Table + Insights -->
-        <div class="tbc-body">
-          <div class="tbc-main">
-
-            <?php if (empty($_tbcRows)): ?>
-            <div class="tbc-empty">
-              <div class="tbc-empty-art">
-                <svg viewBox="0 0 200 160" fill="none" xmlns="http://www.w3.org/2000/svg">
-                  <rect x="20" y="40" width="160" height="100" rx="10" fill="rgba(44,106,84,.06)" stroke="rgba(44,106,84,.14)" stroke-width="1.5"/>
-                  <rect x="36" y="58" width="128" height="8" rx="4" fill="rgba(44,106,84,.14)"/>
-                  <rect x="36" y="74" width="96" height="6" rx="3" fill="rgba(44,106,84,.09)"/>
-                  <rect x="36" y="86" width="112" height="6" rx="3" fill="rgba(44,106,84,.07)"/>
-                  <rect x="36" y="98" width="76" height="6" rx="3" fill="rgba(44,106,84,.05)"/>
-                  <circle cx="162" cy="36" r="22" fill="rgba(192,101,74,.1)" stroke="rgba(192,101,74,.2)" stroke-width="1.5"/>
-                  <path d="M154 36h16M162 28v16" stroke="#c0654a" stroke-width="2.5" stroke-linecap="round"/>
-                  <rect x="36" y="114" width="56" height="14" rx="4" fill="rgba(44,106,84,.14)"/>
-                </svg>
-              </div>
-              <h3 class="tbc-empty-title">No Active Tender Budgets</h3>
-              <p class="tbc-empty-desc">You haven't placed bids on any live tenders yet. Browse available tenders and submit your competitive quote to start tracking budgets here.</p>
-              <a href="<?= APP_URL ?>/agency/browse_tenders.php" class="tbc-empty-btn">
-                <i data-lucide="search"></i> Browse Live Tenders
-              </a>
-            </div>
-
-            <?php else: ?>
-            <div class="tbc-table-wrap">
-              <table class="tbc-table" id="tbc-table">
-                <thead>
-                  <tr>
-                    <th style="width:30px">#</th>
-                    <th>Tender</th>
-                    <th>Location</th>
-                    <th>Tender Budget</th>
-                    <th>Your Quote</th>
-                    <th>Difference</th>
-                    <th style="min-width:130px">Utilization</th>
-                    <th>Deadline</th>
-                    <th>Status</th>
-                    <th></th>
-                  </tr>
-                </thead>
-                <tbody>
-                <?php foreach ($_tbcRows as $_ti => $_tb):
-                  $pct      = (int)$_tb['_pct'];
-                  $daysLeft = (int)$_tb['_days'];
-                  $mid      = (float)$_tb['_mid'];
-                  $minB     = (float)$_tb['value_min'];
-                  $maxB     = (float)$_tb['value_max'];
-                  $quote    = (float)$_tb['quoted_price'];
-                  $diff     = $mid - $quote;
-                  $barColor = tbcBarColor($pct);
-                  [$bLabel, $bColor, $bBg] = tbcBudgetLabel($maxB);
-                  $bidSt    = $_tb['bid_status'];
-                  $isUrgent = $daysLeft >= 0 && $daysLeft <= 3 && $bidSt === 'submitted';
-                  $statusCfg = [
-                    'submitted'   => ['Submitted',   '#2c6a54', 'rgba(44,106,84,.1)'],
-                    'shortlisted' => ['Shortlisted', '#c0654a', 'rgba(192,101,74,.1)'],
-                    'accepted'    => ['Won',         '#059669', 'rgba(5,150,105,.1)'],
-                    'rejected'    => ['Lost',        '#dc2626', 'rgba(220,38,38,.08)'],
-                  ];
-                  [$sLabel, $sColor, $sBg] = $statusCfg[$bidSt] ?? ['Unknown', '#6b7280', 'rgba(0,0,0,.06)'];
-                  $budgetKey = $maxB >= 1000000 ? 'high' : ($maxB >= 200000 ? 'med' : 'low');
-                  $tndPid = !empty($_tb['tender_pid']) ? $_tb['tender_pid'] : ('TND-' . str_pad((string)(int)$_tb['id'], 4, '0', STR_PAD_LEFT));
-                  $bidPid = !empty($_tb['bid_pid'])    ? $_tb['bid_pid']    : ('BID-' . str_pad((string)(int)$_tb['bid_id'], 4, '0', STR_PAD_LEFT));
-                  $locStr = trim(($_tb['city'] ?? '') . ($_tb['state'] ? ', ' . $_tb['state'] : ''));
-                ?>
-                <tr class="tbc-row"
-                    data-title="<?= htmlspecialchars(strtolower($_tb['title']), ENT_QUOTES) ?>"
-                    data-city="<?= htmlspecialchars(strtolower($_tb['city'] ?? ''), ENT_QUOTES) ?>"
-                    data-status="<?= e($bidSt) ?>"
-                    data-budget="<?= $budgetKey ?>"
-                    data-deadline="<?= max(0, $daysLeft) ?>"
-                    data-pct="<?= $pct ?>"
-                    data-quote="<?= $quote ?>">
-                  <td><span class="tbc-seq"><?= $_ti + 1 ?></span></td>
-                  <td>
-                    <div class="tbc-tender-name"><?= e($_tb['title']) ?></div>
-                    <div class="tbc-tender-meta">
-                      <span class="tbc-badge" style="color:<?= $bColor ?>;background:<?= $bBg ?>;border-color:<?= $bColor ?>"><?= $bLabel ?></span>
-                      <?php if ($isUrgent): ?><span class="tbc-badge tbc-badge--urgent">URGENT</span><?php endif; ?>
-                      <?php if ($daysLeft === 0 && !$isUrgent): ?><span class="tbc-badge" style="color:#dc2626;background:rgba(220,38,38,.1);border-color:#dc2626">TODAY</span><?php endif; ?>
-                      <?php if ($daysLeft === 1 && $bidSt === 'submitted'): ?><span class="tbc-badge" style="color:#d97706;background:rgba(217,119,6,.1);border-color:#d97706">TOMORROW</span><?php endif; ?>
-                      <?php if ($bidSt === 'accepted'): ?><span class="tbc-badge" style="color:#059669;background:rgba(5,150,105,.1);border-color:#059669">WON</span><?php endif; ?>
-                      <?php if ($bidSt === 'rejected'): ?><span class="tbc-badge" style="color:#dc2626;background:rgba(220,38,38,.08);border-color:#dc2626">LOST</span><?php endif; ?>
-                    </div>
-                    <div class="tbc-tender-id"><?= e(strtoupper($tndPid)) ?></div>
-                  </td>
-                  <td>
-                    <div class="tbc-loc"><i data-lucide="map-pin" style="width:11px;height:11px;color:#c0654a;flex-shrink:0"></i><?= e($_tb['city'] ?: '—') ?><?= $_tb['state'] ? ', '.e($_tb['state']) : '' ?></div>
-                    <?php if (!empty($_tb['num_guards'])): ?><div class="tbc-loc-sub"><i data-lucide="shield" style="width:10px;height:10px"></i><?= (int)$_tb['num_guards'] ?> guards</div><?php endif; ?>
-                  </td>
-                  <td>
-                    <div class="tbc-budget-range">
-                      <span class="tbc-budget-min"><?= tbcFmt($minB) ?></span>
-                      <span class="tbc-budget-sep">–</span>
-                      <span class="tbc-budget-max"><?= tbcFmt($maxB) ?></span>
-                    </div>
-                    <div class="tbc-budget-mid">Mid: <?= tbcFmt($mid) ?></div>
-                  </td>
-                  <td>
-                    <div class="tbc-quote-val"><?= tbcFmt($quote) ?></div>
-                    <div class="tbc-tender-id"><?= e(strtoupper($bidPid)) ?></div>
-                  </td>
-                  <td>
-                    <div class="tbc-diff-val" style="color:<?= $diff >= 0 ? '#2c6a54' : '#dc2626' ?>">
-                      <i data-lucide="<?= $diff >= 0 ? 'arrow-down-right' : 'arrow-up-right' ?>" style="width:11px;height:11px"></i>
-                      <?= tbcFmt(abs($diff)) ?>
-                    </div>
-                    <div class="tbc-diff-lbl"><?= $diff >= 0 ? 'under budget' : 'over budget' ?></div>
-                  </td>
-                  <td>
-                    <div class="tbc-bar-wrap">
-                      <div class="tbc-bar-track"><div class="tbc-bar-fill" style="width:<?= min(100,$pct) ?>%;background:<?= $barColor ?>"></div></div>
-                      <span class="tbc-bar-pct" style="color:<?= $barColor ?>"><?= $pct ?>%</span>
-                    </div>
-                    <div class="tbc-bar-hint">of mid budget</div>
-                  </td>
-                  <td>
-                    <div class="tbc-dl-date"><?= formatDeadlineDisplay($_tb['_dv']) ?></div>
-                    <?php if ($daysLeft >= 0): ?>
-                      <div class="tbc-dl-days<?= $daysLeft <= 3 ? ' urgent' : '' ?>"><?= $daysLeft === 0 ? 'Today' : ($daysLeft === 1 ? 'Tomorrow' : $daysLeft.'d left') ?></div>
-                    <?php else: ?>
-                      <div class="tbc-dl-days" style="color:#6b7280;background:rgba(107,114,128,.1)">Closed</div>
-                    <?php endif; ?>
-                  </td>
-                  <td>
-                    <span class="tbc-status-badge" style="color:<?= $sColor ?>;background:<?= $sBg ?>;border-color:<?= $sColor ?>"><?= $sLabel ?></span>
-                  </td>
-                  <td>
-                    <button class="tbc-view-btn" onclick="tbcOpenModal(this)"
-                        data-tender-title="<?= htmlspecialchars($_tb['title'], ENT_QUOTES) ?>"
-                        data-min="<?= $minB ?>" data-max="<?= $maxB ?>"
-                        data-quote="<?= $quote ?>" data-pct="<?= $pct ?>"
-                        data-deadline="<?= htmlspecialchars(formatDeadlineDisplay($_tb['_dv']), ENT_QUOTES) ?>"
-                        data-days="<?= $daysLeft ?>"
-                        data-bid-date="<?= date('d M Y', strtotime($_tb['bid_date'])) ?>"
-                        data-status="<?= htmlspecialchars($sLabel, ENT_QUOTES) ?>"
-                        data-status-color="<?= $sColor ?>"
-                        data-location="<?= htmlspecialchars($locStr, ENT_QUOTES) ?>"
-                        data-guards="<?= (int)$_tb['num_guards'] ?>">
-                      <i data-lucide="eye"></i> View
-                    </button>
-                  </td>
-                </tr>
-                <?php endforeach; ?>
-                </tbody>
-              </table>
-            </div>
-            <?php endif; ?>
-
-          </div><!-- /tbc-main -->
-
-        </div><!-- /tbc-body -->
-
-        <!-- ▸ Budget Detail Modal -->
-        <div class="tbc-modal-overlay" id="tbc-modal" style="display:none" onclick="if(event.target===this)tbcCloseModal()">
-          <div class="tbc-modal-box">
-            <div class="tbc-modal-hdr">
-              <div class="tbc-modal-title-wrap">
-                <i data-lucide="bar-chart-3"></i>
-                <div>
-                  <div class="tbc-modal-eyebrow">Budget Breakdown</div>
-                  <div class="tbc-modal-title" id="tbc-modal-title">—</div>
-                </div>
-              </div>
-              <button class="tbc-modal-close" onclick="tbcCloseModal()"><i data-lucide="x"></i></button>
-            </div>
-            <div class="tbc-modal-body">
-              <div class="tbc-modal-grid">
-                <div class="tbc-modal-stat"><div class="tbc-modal-stat-lbl">Min Budget</div><div class="tbc-modal-stat-val" id="tbc-m-min">—</div></div>
-                <div class="tbc-modal-stat"><div class="tbc-modal-stat-lbl">Max Budget</div><div class="tbc-modal-stat-val" id="tbc-m-max">—</div></div>
-                <div class="tbc-modal-stat"><div class="tbc-modal-stat-lbl">Your Quote</div><div class="tbc-modal-stat-val" id="tbc-m-quote" style="color:#2c6a54">—</div></div>
-                <div class="tbc-modal-stat"><div class="tbc-modal-stat-lbl">Budget Difference</div><div class="tbc-modal-stat-val" id="tbc-m-diff">—</div></div>
-                <div class="tbc-modal-stat"><div class="tbc-modal-stat-lbl">Bid Deadline</div><div class="tbc-modal-stat-val" id="tbc-m-deadline">—</div></div>
-                <div class="tbc-modal-stat"><div class="tbc-modal-stat-lbl">Days Remaining</div><div class="tbc-modal-stat-val" id="tbc-m-days">—</div></div>
-                <div class="tbc-modal-stat"><div class="tbc-modal-stat-lbl">Submission Date</div><div class="tbc-modal-stat-val" id="tbc-m-submitted">—</div></div>
-                <div class="tbc-modal-stat"><div class="tbc-modal-stat-lbl">Bid Status</div><div class="tbc-modal-stat-val" id="tbc-m-status">—</div></div>
-              </div>
-              <div class="tbc-modal-prog-wrap">
-                <div class="tbc-modal-prog-hdr"><span>Budget Utilization</span><span id="tbc-m-pct-lbl">—</span></div>
-                <div class="tbc-modal-prog-track"><div class="tbc-modal-prog-fill" id="tbc-m-bar" style="width:0%"></div></div>
-                <div class="tbc-modal-prog-labels"><span>₹0</span><span id="tbc-m-max-lbl">—</span></div>
-              </div>
-              <div class="tbc-modal-timeline">
-                <div class="tbc-modal-tl-item tbc-modal-tl-done">
-                  <div class="tbc-modal-tl-dot"></div>
-                  <div class="tbc-modal-tl-txt"><div class="tbc-modal-tl-lbl">Bid Submitted</div><div class="tbc-modal-tl-val" id="tbc-m-tl-submitted">—</div></div>
-                </div>
-                <div class="tbc-modal-tl-item tbc-modal-tl-done">
-                  <div class="tbc-modal-tl-dot"></div>
-                  <div class="tbc-modal-tl-txt"><div class="tbc-modal-tl-lbl">Tender Deadline</div><div class="tbc-modal-tl-val" id="tbc-m-tl-deadline">—</div></div>
-                </div>
-                <div class="tbc-modal-tl-item">
-                  <div class="tbc-modal-tl-dot tbc-modal-tl-dot--pending"></div>
-                  <div class="tbc-modal-tl-txt"><div class="tbc-modal-tl-lbl">Result</div><div class="tbc-modal-tl-val" id="tbc-m-tl-status">Pending</div></div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-      </section><!-- /tbc-section -->
-
-      <!-- ▸ Budget Insights Slide-out Drawer -->
-      <div class="tbc-ins-overlay" id="tbc-ins-overlay"></div>
-      <aside class="tbc-ins-drawer" id="tbc-ins-drawer" role="complementary" aria-label="Budget Insights">
-
-        <div class="tbc-ins-drawer-hdr">
-          <div class="tbc-ins-drawer-hdr-left">
-            <div class="tbc-ins-drawer-icon"><i data-lucide="bar-chart-2"></i></div>
-            <div>
-              <div class="tbc-ins-drawer-title">Budget Insights</div>
-              <div class="tbc-ins-drawer-subtitle">Real-time analytics · <?= $_tbcActive ?> active tender<?= $_tbcActive !== 1 ? 's' : '' ?></div>
-            </div>
-          </div>
-          <button class="tbc-ins-drawer-close" onclick="tbcInsClose()" aria-label="Close insights"><i data-lucide="x"></i></button>
-        </div>
-
-        <div class="tbc-ins-drawer-scroll">
-
-          <?php if (!empty($_tbcRows)): ?>
-
-          <div class="tbc-ins-cards">
-
-            <div class="tbc-ins-card" style="--ia:#7c3aed">
-              <div class="tbc-ins-card-ico" style="background:rgba(124,58,237,.12);color:#7c3aed"><i data-lucide="arrow-up-circle"></i></div>
-              <div class="tbc-ins-card-body">
-                <div class="tbc-ins-card-lbl">Highest Budget</div>
-                <div class="tbc-ins-card-val"><?= $_tbcHighest ? tbcFmt($_tbcHighestAmt) : '—' ?></div>
-                <?php if ($_tbcHighest): ?><div class="tbc-ins-card-hint"><?= e(mb_strimwidth($_tbcHighest['title'],0,44,'…')) ?></div><?php endif; ?>
-              </div>
-            </div>
-
-            <div class="tbc-ins-card" style="--ia:#6b7280">
-              <div class="tbc-ins-card-ico" style="background:rgba(107,114,128,.1);color:#6b7280"><i data-lucide="arrow-down-circle"></i></div>
-              <div class="tbc-ins-card-body">
-                <div class="tbc-ins-card-lbl">Lowest Budget</div>
-                <div class="tbc-ins-card-val"><?= $_tbcLowest ? tbcFmt($_tbcLowestAmt) : '—' ?></div>
-                <?php if ($_tbcLowest): ?><div class="tbc-ins-card-hint"><?= e(mb_strimwidth($_tbcLowest['title'],0,44,'…')) ?></div><?php endif; ?>
-              </div>
-            </div>
-
-            <div class="tbc-ins-card" style="--ia:#d97706">
-              <div class="tbc-ins-card-ico" style="background:rgba(217,119,6,.1);color:#d97706"><i data-lucide="bar-chart-2"></i></div>
-              <div class="tbc-ins-card-body">
-                <div class="tbc-ins-card-lbl">Average Budget</div>
-                <div class="tbc-ins-card-val"><?= tbcFmt($_tbcAvg) ?></div>
-                <div class="tbc-ins-card-hint">Across <?= $_tbcActive ?> tender<?= $_tbcActive !== 1 ? 's' : '' ?></div>
-              </div>
-            </div>
-
-            <?php if ($_tbcNearest): ?>
-            <div class="tbc-ins-card" style="--ia:#dc2626">
-              <div class="tbc-ins-card-ico" style="background:rgba(220,38,38,.1);color:#dc2626"><i data-lucide="clock"></i></div>
-              <div class="tbc-ins-card-body">
-                <div class="tbc-ins-card-lbl">Nearest Deadline</div>
-                <div class="tbc-ins-card-val"><?= (int)$_tbcNearest['_days'] ?>d left</div>
-                <div class="tbc-ins-card-hint"><?= e(mb_strimwidth($_tbcNearest['title'],0,44,'…')) ?></div>
-              </div>
-            </div>
-            <?php endif; ?>
-
-            <?php if ($_tbcMostComp): ?>
-            <div class="tbc-ins-card" style="--ia:#2c6a54">
-              <div class="tbc-ins-card-ico" style="background:rgba(44,106,84,.1);color:#2c6a54"><i data-lucide="zap"></i></div>
-              <div class="tbc-ins-card-body">
-                <div class="tbc-ins-card-lbl">Most Competitive Bid</div>
-                <div class="tbc-ins-card-val"><?= tbcFmt((float)$_tbcMostComp['quoted_price']) ?></div>
-                <div class="tbc-ins-card-hint"><?= e(mb_strimwidth($_tbcMostComp['title'],0,44,'…')) ?></div>
-              </div>
-            </div>
-            <?php endif; ?>
-
-          </div><!-- /tbc-ins-cards -->
-
-          <?php $__qRatio = $_tbcTotalBudget > 0 ? min(100, (int)round($_tbcTotalQuote / $_tbcTotalBudget * 100)) : 0; ?>
-          <div class="tbc-ins-pool">
-            <div class="tbc-ins-pool-eyebrow"><i data-lucide="layers"></i> Total Live Budget Pool</div>
-            <div class="tbc-ins-pool-val"><?= tbcFmt($_tbcTotalBudget) ?></div>
-            <div class="tbc-ins-pool-quote">Your total quoted: <strong><?= tbcFmt($_tbcTotalQuote) ?></strong></div>
-            <div class="tbc-ins-pool-bar-wrap">
-              <div class="tbc-ins-pool-bar-track"><div class="tbc-ins-pool-bar-fill" style="width:<?= $__qRatio ?>%"></div></div>
-              <span class="tbc-ins-pool-bar-pct"><?= $__qRatio ?>%</span>
-            </div>
-            <div class="tbc-ins-pool-bar-lbl">Quote coverage of total budget</div>
-          </div>
-
-          <div class="tbc-ins-quick-stats">
-            <div class="tbc-ins-qs">
-              <div class="tbc-ins-qs-val"><?= $_tbcActive ?></div>
-              <div class="tbc-ins-qs-lbl">Active Tenders</div>
-            </div>
-            <div class="tbc-ins-qs-sep"></div>
-            <div class="tbc-ins-qs">
-              <div class="tbc-ins-qs-val"><?= $winRate ?>%</div>
-              <div class="tbc-ins-qs-lbl">Win Rate</div>
-            </div>
-            <div class="tbc-ins-qs-sep"></div>
-            <div class="tbc-ins-qs">
-              <div class="tbc-ins-qs-val<?= $_tbcClosing > 0 ? ' tbc-ins-qs-val--red' : '' ?>"><?= $_tbcClosing ?></div>
-              <div class="tbc-ins-qs-lbl">Closing in 3d</div>
-            </div>
-          </div>
-
-          <?php else: ?>
-          <div class="tbc-ins-no-data">
-            <div class="tbc-ins-no-data-ico"><i data-lucide="bar-chart-2"></i></div>
-            <div class="tbc-ins-no-data-title">No insights yet</div>
-            <div class="tbc-ins-no-data-desc">Submit bids on live tenders to see real-time budget analytics here.</div>
-          </div>
-          <?php endif; ?>
-
-        </div><!-- /tbc-ins-drawer-scroll -->
-
-      </aside><!-- /tbc-ins-drawer -->
-
-      <style>
-      /* ═══════════════════════════════════════════════════════
-         TENDER BUDGET CENTER — Premium Redesign Styles
-      ═══════════════════════════════════════════════════════ */
-
-      /* ── Header ── */
-      .tbc-hdr{
-        display:flex;align-items:center;justify-content:space-between;gap:16px;
-        flex-wrap:wrap;padding:18px 20px 16px;
-        background:linear-gradient(135deg,#2c6a54 0%,#1a4a3a 55%,#1f5742 100%);
-        border-bottom:2px solid #c0654a;position:relative;overflow:hidden;
-      }
-      .tbc-hdr::before{content:'';position:absolute;top:-50px;right:-50px;width:200px;height:200px;border-radius:50%;background:rgba(255,255,255,.04);pointer-events:none;}
-      .tbc-hdr::after{content:'';position:absolute;bottom:-70px;right:60px;width:160px;height:160px;border-radius:50%;background:rgba(192,101,74,.07);pointer-events:none;}
-      .tbc-hdr-left{display:flex;align-items:center;gap:14px;position:relative;z-index:1;}
-      .tbc-hdr-icon{
-        width:44px;height:44px;flex-shrink:0;
-        background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.18);
-        border-radius:12px;display:flex;align-items:center;justify-content:center;color:#FAF9F5;
-        box-shadow:0 4px 14px rgba(0,0,0,.14);
-      }
-      .tbc-hdr-icon i{width:20px;height:20px;}
-      .tbc-hdr-eyebrow{display:inline-flex;align-items:center;gap:6px;font-family:'Inter',sans-serif;font-size:.57rem;font-weight:700;color:rgba(250,249,245,.58);text-transform:uppercase;letter-spacing:.8px;margin-bottom:3px;}
-      .tbc-live-dot{width:6px;height:6px;border-radius:50%;background:#c0654a;box-shadow:0 0 0 3px rgba(192,101,74,.3);animation:tbcLivePulse 1.8s infinite;flex-shrink:0;}
-      @keyframes tbcLivePulse{0%,100%{box-shadow:0 0 0 3px rgba(192,101,74,.3)}50%{box-shadow:0 0 0 6px rgba(192,101,74,.1)}}
-      .tbc-hdr-title{font-family:'Plus Jakarta Sans',sans-serif;font-size:.95rem;font-weight:900;color:#FAF9F5;letter-spacing:.3px;text-transform:uppercase;margin:0 0 2px;}
-      .tbc-hdr-sub{font-family:'Inter',sans-serif;font-size:.7rem;color:rgba(250,249,245,.62);font-weight:500;margin:0;line-height:1.4;}
-      .tbc-hdr-pool{
-        flex-shrink:0;text-align:right;position:relative;z-index:1;
-        padding:10px 14px;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.14);border-radius:10px;
-      }
-      .tbc-pool-lbl{font-family:'Inter',sans-serif;font-size:.54rem;font-weight:700;color:rgba(250,249,245,.52);text-transform:uppercase;letter-spacing:.7px;}
-      .tbc-pool-val{font-family:'Plus Jakarta Sans',sans-serif;font-size:1.3rem;font-weight:900;color:#FAF9F5;letter-spacing:-.4px;line-height:1.1;margin-top:2px;}
-      .tbc-pool-sub{font-family:'Inter',sans-serif;font-size:.62rem;color:rgba(250,249,245,.52);margin-top:2px;}
-
-      /* ── Filter Bar ── */
-      .tbc-filters{
-        display:flex;align-items:center;gap:8px;flex-wrap:wrap;
-        padding:9px 16px;background:rgba(250,247,240,.85);border-bottom:1px solid rgba(26,20,20,.08);
-      }
-      .tbc-search-wrap{position:relative;display:flex;align-items:center;}
-      .tbc-search-ico{position:absolute;left:9px;width:13px;height:13px;color:rgba(26,20,20,.34);pointer-events:none;}
-      .tbc-search{
-        height:32px;padding:0 10px 0 30px;background:#fff;
-        border:1px solid rgba(26,20,20,.14);border-radius:6px;
-        font-family:'Inter',sans-serif;font-size:.75rem;color:#1a1414;
-        width:190px;outline:none;transition:border-color .15s,box-shadow .15s;
-      }
-      .tbc-search:focus{border-color:#2c6a54;box-shadow:0 0 0 2.5px rgba(44,106,84,.12);}
-      .tbc-sel{
-        height:32px;padding:0 22px 0 9px;
-        background:#fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='9' height='5'%3E%3Cpath d='M0 0l4.5 5L9 0z' fill='rgba(26,20,20,.35)'/%3E%3C/svg%3E") no-repeat right 7px center;
-        -webkit-appearance:none;appearance:none;
-        border:1px solid rgba(26,20,20,.14);border-radius:6px;
-        font-family:'Inter',sans-serif;font-size:.72rem;color:#1a1414;
-        outline:none;cursor:pointer;transition:border-color .15s;
-      }
-      .tbc-sel:focus{border-color:#2c6a54;}
-
-      /* ── Summary Cards ── */
-      .tbc-cards{
-        display:grid;grid-template-columns:repeat(6,1fr);gap:10px;
-        padding:14px 16px;background:#FAF9F5;border-bottom:1px solid rgba(26,20,20,.07);
-      }
-      @media(max-width:1280px){.tbc-cards{grid-template-columns:repeat(3,1fr);}}
-      @media(max-width:700px) {.tbc-cards{grid-template-columns:repeat(2,1fr);}}
-      @media(max-width:420px) {.tbc-cards{grid-template-columns:1fr;}}
-      .tbc-card{
-        position:relative;display:flex;align-items:flex-start;gap:10px;
-        padding:13px 14px;overflow:hidden;
-        background:#fff;border:1px solid rgba(26,20,20,.07);
-        border-top:3px solid var(--accent,#2c6a54);border-radius:10px;
-        box-shadow:0 1px 4px rgba(0,0,0,.04),0 3px 10px rgba(0,0,0,.04);
-        transition:transform .2s cubic-bezier(.4,0,.2,1),box-shadow .2s cubic-bezier(.4,0,.2,1);
-      }
-      .tbc-card:hover{transform:translateY(-3px);box-shadow:0 6px 22px rgba(0,0,0,.1),0 1px 4px rgba(0,0,0,.04);}
-      .tbc-card--urgent{animation:tbcUrgentPulse 2s infinite;}
-      @keyframes tbcUrgentPulse{0%,100%{box-shadow:0 1px 4px rgba(220,38,38,.1),0 3px 10px rgba(220,38,38,.07)}50%{box-shadow:0 4px 18px rgba(220,38,38,.22)}}
-      .tbc-card-icon{flex-shrink:0;width:36px;height:36px;border-radius:10px;display:flex;align-items:center;justify-content:center;}
-      .tbc-card-icon i{width:16px;height:16px;}
-      .tbc-card-body{min-width:0;flex:1;}
-      .tbc-card-val{font-family:'Plus Jakarta Sans',sans-serif;font-size:1.25rem;font-weight:900;color:#1a1414;line-height:1.05;letter-spacing:-.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-      .tbc-card-lbl{font-family:'Inter',sans-serif;font-size:.55rem;font-weight:700;color:rgba(26,20,20,.44);text-transform:uppercase;letter-spacing:.7px;margin-top:4px;}
-      .tbc-card-hint{font-family:'Inter',sans-serif;font-size:.63rem;color:rgba(26,20,20,.34);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-      .tbc-card-accent{position:absolute;bottom:-18px;right:-18px;width:56px;height:56px;border-radius:50%;background:var(--accent,#2c6a54);opacity:.05;pointer-events:none;}
-
-      /* ── Body layout ── */
-      .tbc-body{min-height:200px;}
-
-      /* ── Table ── */
-      .tbc-main{min-width:0;}
-      .tbc-table-wrap{overflow-x:auto;}
-      .tbc-table{width:100%;border-collapse:collapse;font-family:'Inter',sans-serif;font-size:.77rem;}
-      .tbc-table thead tr{background:linear-gradient(180deg,#f6f2ea 0%,#eee8da 100%);border-bottom:2px solid rgba(26,20,20,.09);}
-      .tbc-table th{padding:9px 12px;text-align:left;white-space:nowrap;font-family:'Plus Jakarta Sans',sans-serif;font-size:.57rem;font-weight:800;color:rgba(26,20,20,.44);text-transform:uppercase;letter-spacing:.8px;}
-      .tbc-row{border-bottom:1px solid rgba(26,20,20,.055);border-left:3px solid transparent;transition:background .12s,border-left-color .12s;}
-      .tbc-row:nth-child(even){background:rgba(250,247,240,.45);}
-      .tbc-row:hover{background:rgba(44,106,84,.04);border-left-color:#2c6a54;}
-      .tbc-row td{padding:10px 12px;vertical-align:middle;}
-      .tbc-seq{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:50%;font-family:'Plus Jakarta Sans',sans-serif;font-size:.76rem;font-weight:900;background:rgba(44,106,84,.08);color:#2c6a54;border:1.5px solid rgba(44,106,84,.18);}
-      .tbc-tender-name{font-family:'Plus Jakarta Sans',sans-serif;font-size:.82rem;font-weight:800;color:#1a1414;line-height:1.25;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-      .tbc-tender-meta{display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin-top:3px;}
-      .tbc-badge{display:inline-flex;align-items:center;padding:1px 6px;font-size:.52rem;font-weight:800;letter-spacing:.5px;text-transform:uppercase;border-radius:3px;line-height:1.5;border:1px solid currentColor;white-space:nowrap;}
-      .tbc-badge--urgent{color:#dc2626;background:rgba(220,38,38,.1);animation:tbcBadgePulse 1.5s infinite;}
-      @keyframes tbcBadgePulse{0%,100%{opacity:1}50%{opacity:.55}}
-      .tbc-tender-id{font-family:'Inter',monospace;font-size:.57rem;color:rgba(26,20,20,.3);margin-top:3px;letter-spacing:.3px;}
-      .tbc-loc{display:flex;align-items:center;gap:4px;font-size:.73rem;color:rgba(26,20,20,.6);font-weight:500;white-space:nowrap;}
-      .tbc-loc-sub{font-size:.6rem;color:rgba(26,20,20,.36);margin-top:3px;display:flex;align-items:center;gap:3px;}
-      .tbc-loc-sub i{width:10px;height:10px;}
-      .tbc-budget-range{display:flex;align-items:center;gap:3px;font-size:.75rem;}
-      .tbc-budget-min{color:rgba(26,20,20,.5);font-weight:600;}
-      .tbc-budget-sep{color:rgba(26,20,20,.26);}
-      .tbc-budget-max{color:#1a1414;font-weight:800;}
-      .tbc-budget-mid{font-size:.59rem;color:rgba(26,20,20,.36);margin-top:2px;}
-      .tbc-quote-val{font-family:'Plus Jakarta Sans',sans-serif;font-size:.88rem;font-weight:800;color:#2c6a54;}
-      .tbc-diff-val{display:flex;align-items:center;gap:3px;font-family:'Plus Jakarta Sans',sans-serif;font-size:.8rem;font-weight:800;}
-      .tbc-diff-val i{flex-shrink:0;}
-      .tbc-diff-lbl{font-size:.57rem;color:rgba(26,20,20,.34);margin-top:1px;}
-      .tbc-bar-wrap{display:flex;align-items:center;gap:7px;min-width:110px;}
-      .tbc-bar-track{flex:1;height:6px;background:rgba(26,20,20,.09);border-radius:999px;overflow:hidden;}
-      .tbc-bar-fill{height:100%;border-radius:999px;transition:width .6s cubic-bezier(.4,0,.2,1);}
-      .tbc-bar-pct{font-family:'Plus Jakarta Sans',sans-serif;font-size:.68rem;font-weight:900;flex-shrink:0;min-width:30px;}
-      .tbc-bar-hint{font-size:.56rem;color:rgba(26,20,20,.3);margin-top:2px;}
-      .tbc-dl-date{font-family:'Plus Jakarta Sans',sans-serif;font-size:.8rem;font-weight:800;color:#1a1414;}
-      .tbc-dl-days{font-size:.6rem;font-weight:800;padding:2px 6px;border-radius:3px;margin-top:2px;display:inline-block;color:#d97706;background:rgba(217,119,6,.1);text-transform:uppercase;letter-spacing:.3px;}
-      .tbc-dl-days.urgent{color:#FAF9F5;background:#dc2626;}
-      .tbc-status-badge{display:inline-flex;align-items:center;padding:3px 8px;font-size:.6rem;font-weight:800;letter-spacing:.5px;text-transform:uppercase;border-radius:4px;border:1px solid currentColor;white-space:nowrap;}
-      .tbc-view-btn{
-        display:inline-flex;align-items:center;gap:5px;padding:6px 11px;white-space:nowrap;
-        background:linear-gradient(180deg,#2c6a54,#1f5742);color:#FAF9F5;
-        font-family:'Plus Jakarta Sans',sans-serif;font-size:.62rem;font-weight:800;
-        letter-spacing:.5px;text-transform:uppercase;border:0;
-        border-bottom:2px solid #c0654a;border-radius:6px;
-        box-shadow:0 3px 8px rgba(44,106,84,.18);cursor:pointer;
-        transition:transform .15s,box-shadow .15s;
-      }
-      .tbc-view-btn:hover{transform:translateY(-1px);box-shadow:0 6px 14px rgba(44,106,84,.3);}
-      .tbc-view-btn i{width:11px;height:11px;}
-
-      /* ── Empty state ── */
-      .tbc-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:64px 30px;text-align:center;background:linear-gradient(135deg,#fff 0%,rgba(44,106,84,.03) 100%);}
-      .tbc-empty-art svg{width:140px;height:112px;}
-      .tbc-empty-title{font-family:'Plus Jakarta Sans',sans-serif;font-size:1.1rem;font-weight:800;color:#1a1414;margin:0;}
-      .tbc-empty-desc{font-family:'Inter',sans-serif;font-size:.83rem;color:rgba(26,20,20,.52);line-height:1.6;max-width:380px;margin:0;}
-      .tbc-empty-btn{
-        display:inline-flex;align-items:center;gap:7px;padding:11px 20px;margin-top:6px;
-        background:linear-gradient(180deg,#2c6a54,#1f5742);color:#FAF9F5;
-        font-family:'Plus Jakarta Sans',sans-serif;font-size:.72rem;font-weight:800;
-        letter-spacing:.6px;text-transform:uppercase;text-decoration:none;
-        border-bottom:2px solid #c0654a;border-radius:8px;
-        box-shadow:0 4px 14px rgba(44,106,84,.22);transition:transform .15s;
-      }
-      .tbc-empty-btn:hover{transform:translateY(-1px);}
-      .tbc-empty-btn i{width:14px;height:14px;}
-
-      /* ── Header right wrapper ── */
-      .tbc-hdr-right{display:flex;align-items:center;gap:10px;position:relative;z-index:1;flex-shrink:0;}
-
-      /* ── Budget Insights Trigger Button ── */
-      .tbc-ins-trigger{display:inline-flex;align-items:center;gap:7px;padding:8px 14px;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.22);border-radius:8px;color:#FAF9F5;font-family:'Plus Jakarta Sans',sans-serif;font-size:.65rem;font-weight:800;letter-spacing:.5px;text-transform:uppercase;cursor:pointer;transition:all .2s;white-space:nowrap;}
-      .tbc-ins-trigger:hover{background:rgba(255,255,255,.26);transform:translateY(-1px);box-shadow:0 4px 14px rgba(0,0,0,.15);}
-      .tbc-ins-trigger:active{transform:translateY(0);}
-      .tbc-ins-trigger i{width:14px;height:14px;}
-      .tbc-ins-trigger-badge{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;background:#dc2626;color:#fff;border-radius:999px;font-family:'Plus Jakarta Sans',sans-serif;font-size:.52rem;font-weight:900;animation:tbcBadgePulse 1.5s infinite;}
-
-      /* ── Drawer Overlay — hidden until opened ── */
-      .tbc-ins-overlay{display:none;position:fixed;inset:0;z-index:8900;background:rgba(26,20,20,.52);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);opacity:0;transition:opacity .3s cubic-bezier(.4,0,.2,1);}
-      .tbc-ins-overlay.is-open{opacity:1;}
-
-      /* ── Slide-out Drawer — hidden until opened ── */
-      .tbc-ins-drawer{display:none;position:fixed;top:0;right:0;bottom:0;z-index:8950;width:460px;max-width:100vw;background:#fff;border-left:3px solid #2c6a54;box-shadow:-20px 0 60px rgba(0,0,0,.16),-4px 0 12px rgba(0,0,0,.08);flex-direction:column;transform:translateX(100%);transition:transform .3s cubic-bezier(.4,0,.2,1);overflow:hidden;}
-      .tbc-ins-drawer.is-open{transform:translateX(0);}
-
-      /* ── Drawer Header ── */
-      .tbc-ins-drawer-hdr{display:flex;align-items:center;justify-content:space-between;padding:18px 20px;background:linear-gradient(135deg,#2c6a54 0%,#1a4a3a 55%,#1f5742 100%);border-bottom:3px solid #c0654a;flex-shrink:0;position:relative;overflow:hidden;}
-      .tbc-ins-drawer-hdr::before{content:'';position:absolute;top:-40px;right:-40px;width:160px;height:160px;border-radius:50%;background:rgba(255,255,255,.05);pointer-events:none;}
-      .tbc-ins-drawer-hdr-left{display:flex;align-items:center;gap:13px;position:relative;z-index:1;}
-      .tbc-ins-drawer-icon{width:42px;height:42px;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.22);border-radius:12px;display:flex;align-items:center;justify-content:center;color:#FAF9F5;box-shadow:0 4px 12px rgba(0,0,0,.14);flex-shrink:0;}
-      .tbc-ins-drawer-icon i{width:20px;height:20px;}
-      .tbc-ins-drawer-title{font-family:'Plus Jakarta Sans',sans-serif;font-size:1rem;font-weight:900;color:#FAF9F5;letter-spacing:.2px;}
-      .tbc-ins-drawer-subtitle{font-family:'Inter',sans-serif;font-size:.65rem;color:rgba(250,249,245,.62);font-weight:500;margin-top:2px;}
-      .tbc-ins-drawer-close{width:34px;height:34px;display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.2);border-radius:8px;cursor:pointer;color:#FAF9F5;transition:all .15s;flex-shrink:0;position:relative;z-index:1;}
-      .tbc-ins-drawer-close:hover{background:rgba(255,255,255,.24);}
-      .tbc-ins-drawer-close i{width:16px;height:16px;}
-
-      /* ── Drawer Scroll Area ── */
-      .tbc-ins-drawer-scroll{flex:1;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:12px;background:#FAF9F5;}
-      .tbc-ins-drawer-scroll::-webkit-scrollbar{width:4px;}
-      .tbc-ins-drawer-scroll::-webkit-scrollbar-track{background:transparent;}
-      .tbc-ins-drawer-scroll::-webkit-scrollbar-thumb{background:rgba(44,106,84,.3);border-radius:999px;}
-
-      /* ── Insight Cards ── */
-      .tbc-ins-cards{display:flex;flex-direction:column;gap:8px;}
-      .tbc-ins-card{display:flex;align-items:flex-start;gap:14px;padding:14px 16px;background:#fff;border:1px solid rgba(26,20,20,.07);border-left:4px solid var(--ia,#2c6a54);border-radius:12px;box-shadow:0 2px 8px rgba(0,0,0,.04),0 1px 3px rgba(0,0,0,.03);transition:transform .2s,box-shadow .2s;}
-      .tbc-ins-card:hover{transform:translateY(-2px);box-shadow:0 6px 20px rgba(0,0,0,.08),0 2px 6px rgba(0,0,0,.04);}
-      .tbc-ins-card-ico{flex-shrink:0;width:40px;height:40px;border-radius:10px;display:flex;align-items:center;justify-content:center;}
-      .tbc-ins-card-ico i{width:18px;height:18px;}
-      .tbc-ins-card-body{flex:1;min-width:0;}
-      .tbc-ins-card-lbl{font-family:'Inter',sans-serif;font-size:.58rem;font-weight:700;color:rgba(26,20,20,.44);text-transform:uppercase;letter-spacing:.6px;}
-      .tbc-ins-card-val{font-family:'Plus Jakarta Sans',sans-serif;font-size:1.15rem;font-weight:900;color:#1a1414;letter-spacing:-.4px;line-height:1.15;margin-top:3px;}
-      .tbc-ins-card-hint{font-family:'Inter',sans-serif;font-size:.67rem;color:rgba(26,20,20,.5);margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-
-      /* ── Total Pool Banner ── */
-      .tbc-ins-pool{padding:18px;background:linear-gradient(135deg,#2c6a54 0%,#1a4a3a 55%,#1f5742 100%);border-radius:12px;box-shadow:0 4px 16px rgba(44,106,84,.22);position:relative;overflow:hidden;}
-      .tbc-ins-pool::before{content:'';position:absolute;top:-30px;right:-30px;width:120px;height:120px;border-radius:50%;background:rgba(255,255,255,.06);pointer-events:none;}
-      .tbc-ins-pool-eyebrow{display:inline-flex;align-items:center;gap:5px;font-family:'Inter',sans-serif;font-size:.57rem;font-weight:700;color:rgba(250,249,245,.6);text-transform:uppercase;letter-spacing:.7px;margin-bottom:6px;position:relative;z-index:1;}
-      .tbc-ins-pool-eyebrow i{width:12px;height:12px;}
-      .tbc-ins-pool-val{font-family:'Plus Jakarta Sans',sans-serif;font-size:1.8rem;font-weight:900;color:#FAF9F5;letter-spacing:-.6px;line-height:1;position:relative;z-index:1;}
-      .tbc-ins-pool-quote{font-family:'Inter',sans-serif;font-size:.7rem;color:rgba(250,249,245,.65);margin-top:5px;position:relative;z-index:1;}
-      .tbc-ins-pool-quote strong{color:#FAF9F5;font-weight:800;}
-      .tbc-ins-pool-bar-wrap{display:flex;align-items:center;gap:8px;margin-top:12px;position:relative;z-index:1;}
-      .tbc-ins-pool-bar-track{flex:1;height:6px;background:rgba(255,255,255,.2);border-radius:999px;overflow:hidden;}
-      .tbc-ins-pool-bar-fill{height:100%;background:linear-gradient(90deg,#c0654a,#FFD79E);border-radius:999px;transition:width .8s cubic-bezier(.4,0,.2,1);}
-      .tbc-ins-pool-bar-pct{font-family:'Plus Jakarta Sans',sans-serif;font-size:.68rem;font-weight:900;color:#FAF9F5;white-space:nowrap;}
-      .tbc-ins-pool-bar-lbl{font-family:'Inter',sans-serif;font-size:.57rem;color:rgba(250,249,245,.5);margin-top:4px;position:relative;z-index:1;}
-
-      /* ── Quick Stats Row ── */
-      .tbc-ins-quick-stats{display:flex;align-items:center;background:#fff;border:1px solid rgba(26,20,20,.08);border-radius:12px;overflow:hidden;box-shadow:0 2px 8px rgba(0,0,0,.04);}
-      .tbc-ins-qs{flex:1;padding:14px 12px;text-align:center;}
-      .tbc-ins-qs-sep{width:1px;background:rgba(26,20,20,.07);align-self:stretch;flex-shrink:0;}
-      .tbc-ins-qs-val{font-family:'Plus Jakarta Sans',sans-serif;font-size:1.25rem;font-weight:900;color:#1a1414;letter-spacing:-.4px;line-height:1;}
-      .tbc-ins-qs-val--red{color:#dc2626;}
-      .tbc-ins-qs-lbl{font-family:'Inter',sans-serif;font-size:.57rem;font-weight:700;color:rgba(26,20,20,.44);text-transform:uppercase;letter-spacing:.6px;margin-top:4px;}
-
-      /* ── No Data Empty State ── */
-      .tbc-ins-no-data{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:48px 20px;text-align:center;}
-      .tbc-ins-no-data-ico{width:56px;height:56px;background:rgba(44,106,84,.08);color:#2c6a54;border-radius:14px;display:flex;align-items:center;justify-content:center;}
-      .tbc-ins-no-data-ico i{width:28px;height:28px;}
-      .tbc-ins-no-data-title{font-family:'Plus Jakarta Sans',sans-serif;font-size:1rem;font-weight:800;color:#1a1414;}
-      .tbc-ins-no-data-desc{font-family:'Inter',sans-serif;font-size:.8rem;color:rgba(26,20,20,.55);line-height:1.55;max-width:280px;}
-
-      /* ── Modal ── */
-      .tbc-modal-overlay{position:fixed;inset:0;z-index:9000;background:rgba(26,20,20,.65);backdrop-filter:blur(5px);display:flex;align-items:center;justify-content:center;padding:20px;}
-      .tbc-modal-box{background:#fff;width:100%;max-width:580px;max-height:90vh;overflow-y:auto;border-radius:14px;box-shadow:0 28px 72px rgba(0,0,0,.3),0 4px 16px rgba(0,0,0,.1);border-top:4px solid #2c6a54;animation:tbcModalIn .22s cubic-bezier(.4,0,.2,1);}
-      @keyframes tbcModalIn{from{opacity:0;transform:translateY(18px) scale(.97)}to{opacity:1;transform:none}}
-      .tbc-modal-hdr{display:flex;align-items:center;justify-content:space-between;padding:18px 20px 14px;background:linear-gradient(135deg,rgba(44,106,84,.04) 0%,rgba(44,106,84,.01) 100%);border-bottom:1px solid rgba(26,20,20,.08);}
-      .tbc-modal-title-wrap{display:flex;align-items:center;gap:12px;}
-      .tbc-modal-title-wrap>i{width:20px;height:20px;color:#2c6a54;flex-shrink:0;}
-      .tbc-modal-eyebrow{font-family:'Inter',sans-serif;font-size:.57rem;font-weight:700;color:rgba(26,20,20,.4);text-transform:uppercase;letter-spacing:.7px;}
-      .tbc-modal-title{font-family:'Plus Jakarta Sans',sans-serif;font-size:.95rem;font-weight:800;color:#1a1414;margin-top:2px;line-height:1.25;max-width:380px;}
-      .tbc-modal-close{width:32px;height:32px;display:flex;align-items:center;justify-content:center;background:rgba(26,20,20,.06);border:0;border-radius:8px;cursor:pointer;color:rgba(26,20,20,.44);transition:background .15s;flex-shrink:0;}
-      .tbc-modal-close:hover{background:rgba(26,20,20,.12);color:#1a1414;}
-      .tbc-modal-close i{width:15px;height:15px;}
-      .tbc-modal-body{padding:18px 20px;}
-      .tbc-modal-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:16px;}
-      @media(max-width:480px){.tbc-modal-grid{grid-template-columns:1fr;}}
-      .tbc-modal-stat{padding:10px 12px;background:rgba(250,247,240,.7);border:1px solid rgba(26,20,20,.07);border-radius:8px;}
-      .tbc-modal-stat-lbl{font-family:'Inter',sans-serif;font-size:.56rem;font-weight:700;color:rgba(26,20,20,.4);text-transform:uppercase;letter-spacing:.6px;}
-      .tbc-modal-stat-val{font-family:'Plus Jakarta Sans',sans-serif;font-size:.92rem;font-weight:800;color:#1a1414;margin-top:4px;}
-      .tbc-modal-prog-wrap{margin-bottom:16px;}
-      .tbc-modal-prog-hdr{display:flex;justify-content:space-between;align-items:center;margin-bottom:7px;font-family:'Plus Jakarta Sans',sans-serif;font-size:.65rem;font-weight:800;color:rgba(26,20,20,.48);text-transform:uppercase;letter-spacing:.5px;}
-      .tbc-modal-prog-track{height:10px;background:rgba(26,20,20,.08);border-radius:999px;overflow:hidden;}
-      .tbc-modal-prog-fill{height:100%;border-radius:999px;transition:width .6s cubic-bezier(.4,0,.2,1);}
-      .tbc-modal-prog-labels{display:flex;justify-content:space-between;margin-top:5px;font-family:'Inter',sans-serif;font-size:.62rem;color:rgba(26,20,20,.36);}
-      .tbc-modal-timeline{display:flex;flex-direction:column;gap:0;border:1px solid rgba(26,20,20,.08);border-radius:10px;overflow:hidden;}
-      .tbc-modal-tl-item{display:flex;align-items:center;gap:12px;padding:11px 14px;border-bottom:1px solid rgba(26,20,20,.06);}
-      .tbc-modal-tl-item:last-child{border-bottom:0;}
-      .tbc-modal-tl-dot{width:10px;height:10px;border-radius:50%;background:rgba(26,20,20,.14);flex-shrink:0;}
-      .tbc-modal-tl-done .tbc-modal-tl-dot{background:#2c6a54;box-shadow:0 0 0 3px rgba(44,106,84,.2);}
-      .tbc-modal-tl-dot--pending{background:#d97706;box-shadow:0 0 0 3px rgba(217,119,6,.2);}
-      .tbc-modal-tl-lbl{font-family:'Inter',sans-serif;font-size:.6rem;font-weight:700;color:rgba(26,20,20,.4);text-transform:uppercase;letter-spacing:.5px;}
-      .tbc-modal-tl-val{font-family:'Plus Jakarta Sans',sans-serif;font-size:.82rem;font-weight:800;color:#1a1414;margin-top:1px;}
-
-      /* ── Responsive ── */
-      @media(max-width:768px){
-        .tbc-ins-drawer{width:100vw;border-left:0;border-top:3px solid #2c6a54;}
-        .tbc-ins-trigger span{display:none;}
-      }
-      @media(max-width:640px){
-        .tbc-hdr{flex-direction:column;align-items:flex-start;gap:10px;}
-        .tbc-hdr-right{align-self:stretch;justify-content:space-between;}
-        .tbc-hdr-pool{align-self:unset;text-align:left;}
-        .tbc-filters{flex-direction:column;align-items:stretch;}
-        .tbc-search,.tbc-sel{width:100%!important;}
-        .tbc-ins-trigger span{display:none;}
-      }
-      @media(prefers-reduced-motion:reduce){
-        .tbc-ins-overlay,.tbc-ins-drawer{transition:none!important;}
-      }
-      </style>
-
-      <script>
-      /* ── Tender Budget Center JS ── */
-      function tbcOpenModal(btn) {
-        var d = btn.dataset;
-        var min  = parseFloat(d.min), max = parseFloat(d.max);
-        var q    = parseFloat(d.quote), pct = parseInt(d.pct);
-        var mid  = (min + max) / 2;
-        var diff = mid - q;
-        var barColor = pct >= 95 ? '#dc2626' : pct >= 80 ? '#c0654a' : pct >= 60 ? '#d97706' : '#2c6a54';
-        document.getElementById('tbc-modal-title').textContent     = d.tenderTitle;
-        document.getElementById('tbc-m-min').textContent           = '₹' + min.toLocaleString('en-IN');
-        document.getElementById('tbc-m-max').textContent           = '₹' + max.toLocaleString('en-IN');
-        document.getElementById('tbc-m-quote').textContent         = '₹' + q.toLocaleString('en-IN');
-        document.getElementById('tbc-m-diff').textContent          = diff >= 0
-          ? '₹' + Math.abs(diff).toLocaleString('en-IN') + ' under budget'
-          : '₹' + Math.abs(diff).toLocaleString('en-IN') + ' over budget';
-        document.getElementById('tbc-m-diff').style.color          = diff >= 0 ? '#2c6a54' : '#dc2626';
-        document.getElementById('tbc-m-deadline').textContent      = d.deadline;
-        document.getElementById('tbc-m-days').textContent          = parseInt(d.days) >= 0 ? d.days + ' days remaining' : 'Closed';
-        document.getElementById('tbc-m-submitted').textContent     = d.bidDate;
-        document.getElementById('tbc-m-status').textContent        = d.status;
-        document.getElementById('tbc-m-status').style.color        = d.statusColor;
-        document.getElementById('tbc-m-pct-lbl').textContent       = pct + '% of budget';
-        document.getElementById('tbc-m-pct-lbl').style.color       = barColor;
-        document.getElementById('tbc-m-max-lbl').textContent       = '₹' + max.toLocaleString('en-IN');
-        document.getElementById('tbc-m-bar').style.width           = Math.min(100, pct) + '%';
-        document.getElementById('tbc-m-bar').style.background      = barColor;
-        document.getElementById('tbc-m-tl-submitted').textContent  = d.bidDate;
-        document.getElementById('tbc-m-tl-deadline').textContent   = d.deadline;
-        document.getElementById('tbc-m-tl-status').textContent     = d.status;
-        document.getElementById('tbc-m-tl-status').style.color     = d.statusColor;
-        document.getElementById('tbc-modal').style.display = 'flex';
-        document.body.style.overflow = 'hidden';
-        if (window.lucide) lucide.createIcons();
-      }
-      function tbcCloseModal() {
-        document.getElementById('tbc-modal').style.display = 'none';
-        if (!document.getElementById('tbc-ins-drawer').classList.contains('is-open')) {
-          document.body.style.overflow = '';
-        }
-      }
-
-      /* ── Budget Insights Drawer ── */
-      var _tbcInsClosing = null;
-      function tbcInsOpen() {
-        if (_tbcInsClosing) { clearTimeout(_tbcInsClosing); _tbcInsClosing = null; }
-        var overlay = document.getElementById('tbc-ins-overlay');
-        var drawer  = document.getElementById('tbc-ins-drawer');
-        overlay.style.display = 'block';
-        drawer.style.display  = 'flex';
-        void drawer.offsetWidth; /* force reflow so transition fires */
-        overlay.classList.add('is-open');
-        drawer.classList.add('is-open');
-        document.body.style.overflow = 'hidden';
-        if (window.lucide) lucide.createIcons();
-      }
-      function tbcInsClose() {
-        var overlay = document.getElementById('tbc-ins-overlay');
-        var drawer  = document.getElementById('tbc-ins-drawer');
-        overlay.classList.remove('is-open');
-        drawer.classList.remove('is-open');
-        _tbcInsClosing = setTimeout(function() {
-          overlay.style.display = 'none';
-          drawer.style.display  = 'none';
-          _tbcInsClosing = null;
-        }, 320);
-        var modal = document.getElementById('tbc-modal');
-        if (!modal || modal.style.display !== 'flex') {
-          document.body.style.overflow = '';
-        }
-      }
-      function tbcInsToggle() {
-        if (document.getElementById('tbc-ins-drawer').classList.contains('is-open')) {
-          tbcInsClose();
-        } else {
-          tbcInsOpen();
-        }
-      }
-      document.getElementById('tbc-ins-overlay').addEventListener('click', tbcInsClose);
-
-      document.addEventListener('keydown', function(e){
-        if (e.key === 'Escape') { tbcCloseModal(); tbcInsClose(); }
-      });
-
-      document.addEventListener('DOMContentLoaded', function() {
-        /* Animated counters */
-        document.querySelectorAll('[data-tbc-count]').forEach(function(el) {
-          var target = parseInt(el.dataset.tbcCount), cur = 0;
-          if (!target) return;
-          var step = Math.max(1, Math.ceil(target / 18));
-          var t = setInterval(function() {
-            cur = Math.min(cur + step, target);
-            el.textContent = cur;
-            if (cur >= target) clearInterval(t);
-          }, 40);
-        });
-
-        /* Filter + sort */
-        function tbcApplyFilters() {
-          var q      = document.getElementById('tbc-search').value.toLowerCase().trim();
-          var status = document.getElementById('tbc-filter-status').value;
-          var budget = document.getElementById('tbc-filter-budget').value;
-          var sort   = document.getElementById('tbc-filter-sort').value;
-          var rows   = Array.from(document.querySelectorAll('.tbc-row'));
-          rows.forEach(function(row) {
-            var title = row.dataset.title || '';
-            var city  = row.dataset.city  || '';
-            var show  = true;
-            if (q && title.indexOf(q) < 0 && city.indexOf(q) < 0) show = false;
-            if (status && row.dataset.status !== status) show = false;
-            if (budget && row.dataset.budget !== budget) show = false;
-            row.style.display = show ? '' : 'none';
-          });
-          var tbody = document.querySelector('.tbc-table tbody');
-          if (!tbody) return;
-          var visible = rows.filter(function(r){ return r.style.display !== 'none'; });
-          visible.sort(function(a, b) {
-            if (sort === 'deadline')    return parseInt(a.dataset.deadline)  - parseInt(b.dataset.deadline);
-            if (sort === 'budget_desc') return parseFloat(b.dataset.quote)   - parseFloat(a.dataset.quote);
-            if (sort === 'budget_asc')  return parseFloat(a.dataset.quote)   - parseFloat(b.dataset.quote);
-            if (sort === 'pct_desc')    return parseInt(b.dataset.pct)       - parseInt(a.dataset.pct);
-            return 0;
-          });
-          visible.forEach(function(r){ tbody.appendChild(r); });
-        }
-        ['tbc-search','tbc-filter-status','tbc-filter-budget','tbc-filter-sort'].forEach(function(id){
-          var el = document.getElementById(id);
-          if (el) el.addEventListener(el.tagName === 'INPUT' ? 'input' : 'change', tbcApplyFilters);
-        });
-      });
-      </script>
 
 
       <!-- ── Commission Due ────────────────────────────────── -->
@@ -1441,39 +608,39 @@ $activeNav = 'dashboard';
            COMMISSION DUE — mirrors mb2-section
         ═══════════════════════════════════════ */
         .cd-section{margin-top:24px;}
-        .cd-head{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:16px 20px;background:linear-gradient(135deg,#7c3aed 0%,#4c1d95 55%,#6d28d9 100%);border-bottom:2px solid #c0654a;position:relative;overflow:hidden;}
-        .cd-head::before{content:'';position:absolute;top:-50px;right:-50px;width:180px;height:180px;border-radius:50%;background:rgba(255,255,255,.04);pointer-events:none;}
-        .cd-head-inner{display:flex;align-items:center;gap:14px;position:relative;z-index:1;}
-        .cd-head-icon{width:42px;height:42px;flex-shrink:0;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.18);border-radius:12px;display:flex;align-items:center;justify-content:center;color:#FAF9F5;box-shadow:0 4px 12px rgba(0,0,0,.15);}
-        .cd-head-icon i{width:20px;height:20px;}
-        .cd-eyebrow{font-family:'Inter',sans-serif;font-size:.56rem;font-weight:700;color:rgba(250,249,245,.6);text-transform:uppercase;letter-spacing:.9px;}
-        .cd-heading{font-family:'Plus Jakarta Sans',sans-serif;font-size:.92rem;font-weight:900;color:#FAF9F5;letter-spacing:.4px;text-transform:uppercase;margin:0;}
-        .cd-count-badge{display:inline-flex;align-items:center;justify-content:center;min-width:26px;height:22px;padding:0 9px;background:rgba(255,255,255,.16);color:#FAF9F5;font-family:'Plus Jakarta Sans',sans-serif;font-size:.7rem;font-weight:900;border-radius:999px;}
-        .cd-head-right{display:flex;align-items:center;gap:14px;position:relative;z-index:1;flex-shrink:0;}
+        .cd-head{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:11px 16px;background:linear-gradient(135deg,#2c6a54 0%,#1f5742 55%,#235640 100%);border-bottom:2px solid #c0654a;position:relative;overflow:hidden;}
+        .cd-head::before{content:'';position:absolute;top:-50px;right:-50px;width:180px;height:180px;border-radius:50%;background:rgba(255,255,255,.05);pointer-events:none;}
+        .cd-head-inner{display:flex;align-items:center;gap:11px;position:relative;z-index:1;}
+        .cd-head-icon{width:34px;height:34px;flex-shrink:0;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.18);border-radius:9px;display:flex;align-items:center;justify-content:center;color:#FAF9F5;box-shadow:0 3px 8px rgba(0,0,0,.15);}
+        .cd-head-icon i{width:17px;height:17px;}
+        .cd-eyebrow{font-family:'Inter',sans-serif;font-size:.54rem;font-weight:700;color:rgba(250,249,245,.6);text-transform:uppercase;letter-spacing:.9px;}
+        .cd-heading{font-family:'Plus Jakarta Sans',sans-serif;font-size:.82rem;font-weight:900;color:#FAF9F5;letter-spacing:.4px;text-transform:uppercase;margin:0;}
+        .cd-count-badge{display:inline-flex;align-items:center;justify-content:center;min-width:24px;height:20px;padding:0 8px;background:rgba(255,255,255,.16);color:#FAF9F5;font-family:'Plus Jakarta Sans',sans-serif;font-size:.66rem;font-weight:900;border-radius:999px;}
+        .cd-head-right{display:flex;align-items:center;gap:12px;position:relative;z-index:1;flex-shrink:0;}
         .cd-headline{text-align:right;}
-        .cd-headline-amt{font-family:'Plus Jakarta Sans',sans-serif;font-size:1.4rem;font-weight:900;color:#FAF9F5;letter-spacing:-.5px;line-height:1;}
-        .cd-headline-lbl{font-family:'Inter',sans-serif;font-size:.58rem;font-weight:600;color:rgba(250,249,245,.58);text-transform:uppercase;letter-spacing:.6px;margin-top:2px;}
-        .cd-viewall{display:inline-flex;align-items:center;gap:6px;padding:9px 16px;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.2);color:#FAF9F5;text-decoration:none;font-family:'Plus Jakarta Sans',sans-serif;font-size:.65rem;font-weight:800;letter-spacing:.5px;text-transform:uppercase;border-radius:8px;transition:all .2s;white-space:nowrap;}
+        .cd-headline-amt{font-family:'Plus Jakarta Sans',sans-serif;font-size:1.15rem;font-weight:900;color:#FAF9F5;letter-spacing:-.5px;line-height:1;}
+        .cd-headline-lbl{font-family:'Inter',sans-serif;font-size:.56rem;font-weight:600;color:rgba(250,249,245,.58);text-transform:uppercase;letter-spacing:.6px;margin-top:2px;}
+        .cd-viewall{display:inline-flex;align-items:center;gap:6px;padding:7px 13px;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.2);color:#FAF9F5;text-decoration:none;font-family:'Plus Jakarta Sans',sans-serif;font-size:.64rem;font-weight:800;letter-spacing:.5px;text-transform:uppercase;border-radius:8px;transition:all .2s;white-space:nowrap;}
         .cd-viewall:hover{background:rgba(255,255,255,.22);}
         .cd-viewall i{width:12px;height:12px;transition:transform .2s;}
         .cd-viewall:hover i{transform:translateX(3px);}
 
         .cd-list{display:flex;flex-direction:column;gap:0;background:#FAF9F5;}
-        .cd-row{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:13px 20px;border-bottom:1px solid rgba(26,20,20,.07);background:#fff;transition:background .15s;}
+        .cd-row{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:9px 16px;border-bottom:1px solid rgba(26,20,20,.07);background:#fff;transition:background .15s;}
         .cd-row:last-child{border-bottom:0;}
-        .cd-row:hover{background:rgba(124,58,237,.03);}
+        .cd-row:hover{background:rgba(44,106,84,.04);}
         .cd-row-left{min-width:0;flex:1;}
         .cd-row-title{font-family:'Plus Jakarta Sans',sans-serif;font-size:.88rem;font-weight:800;color:#1a1414;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:460px;}
         .cd-row-meta{display:flex;align-items:center;gap:8px;margin-top:4px;}
         .cd-type-badge{display:inline-flex;align-items:center;padding:1px 7px;border-radius:3px;font-family:'Plus Jakarta Sans',sans-serif;font-size:.52rem;font-weight:900;letter-spacing:.5px;text-transform:uppercase;border:1px solid currentColor;white-space:nowrap;}
-        .cd-type-monthly{color:#7c3aed;background:rgba(124,58,237,.08);border-color:rgba(124,58,237,.25);}
+        .cd-type-monthly{color:#2c6a54;background:rgba(44,106,84,.08);border-color:rgba(44,106,84,.28);}
         .cd-type-onetime{color:#c0654a;background:rgba(192,101,74,.08);border-color:rgba(192,101,74,.25);}
         .cd-period{font-family:'Inter',sans-serif;font-size:.65rem;font-weight:600;color:rgba(26,20,20,.44);}
-        .cd-row-amt{font-family:'Plus Jakarta Sans',sans-serif;font-size:1rem;font-weight:900;color:#7c3aed;flex-shrink:0;white-space:nowrap;}
+        .cd-row-amt{font-family:'Plus Jakarta Sans',sans-serif;font-size:1rem;font-weight:900;color:#2c6a54;flex-shrink:0;white-space:nowrap;}
 
-        .cd-settled{display:flex;align-items:center;gap:16px;padding:24px 20px;background:#fff;border-top:0;}
-        .cd-settled-icon{width:44px;height:44px;flex-shrink:0;background:rgba(5,150,105,.1);color:#059669;border-radius:12px;display:flex;align-items:center;justify-content:center;}
-        .cd-settled-icon i{width:22px;height:22px;}
+        .cd-settled{display:flex;align-items:center;gap:13px;padding:14px 16px;background:#fff;border-top:0;}
+        .cd-settled-icon{width:36px;height:36px;flex-shrink:0;background:rgba(5,150,105,.1);color:#059669;border-radius:10px;display:flex;align-items:center;justify-content:center;}
+        .cd-settled-icon i{width:19px;height:19px;}
         .cd-settled-title{font-family:'Plus Jakarta Sans',sans-serif;font-size:.95rem;font-weight:900;color:#059669;}
         .cd-settled-sub{font-family:'Inter',sans-serif;font-size:.75rem;color:rgba(26,20,20,.5);margin-top:2px;}
 

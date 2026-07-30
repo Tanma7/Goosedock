@@ -1,0 +1,30 @@
+﻿User-agent: *
+Allow: /
+Disallow: /admin/
+Disallow: /api/
+Disallow: /config/
+Disallow: /db-migrations/
+Disallow: /logs/
+Disallow: /uploads/
+Disallow: /errors/
+Disallow: /agency/
+Disallow: /client/
+Disallow: /vendor/
+Disallow: /notifications.php
+Disallow: /payment_confirmation.php
+Disallow: /reset_password.php
+Disallow: /forgot_password.php
+Disallow: /upgrade.php
+
+# Allow public profile pages and brand pages
+Allow: /profile/
+Allow: /index.php
+Allow: /about.php
+Allow: /pricing.php
+Allow: /tenders.php
+Allow: /vendors.php
+Allow: /contact.php
+Allow: /register.php
+Allow: /login.php
+
+Sitemap: https://goosedock.com/sitemap.xml

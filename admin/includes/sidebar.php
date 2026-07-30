@@ -4,8 +4,9 @@
  * Requires: $activeNav (string), auth loaded, DB available.
  */
 $_adb             = getDB();
+if (function_exists('ensureApprovalColumns')) { ensureApprovalColumns(); }
 $_pendingTenders  = (int)$_adb->query("SELECT COUNT(*) FROM tenders WHERE status='pending'")->fetchColumn();
-$_pendingUsers    = (int)$_adb->query("SELECT COUNT(*) FROM users WHERE verified=0 AND role NOT IN ('admin','manager')")->fetchColumn();
+$_pendingUsers    = (int)$_adb->query("SELECT COUNT(*) FROM users WHERE approval_status='pending' AND role NOT IN ('admin','manager')")->fetchColumn();
 $_pendingUpgrades = (int)$_adb->query("SELECT COUNT(*) FROM upgrade_requests WHERE status='pending'")->fetchColumn();
 $_pendingDeals    = (int)$_adb->query("SELECT COUNT(*) FROM accepted_deals WHERE deal_status='accepted'")->fetchColumn();
 $_pendingProofs   = (int)$_adb->query("SELECT COUNT(*) FROM commissions WHERE proof_path IS NOT NULL AND status='pending'")->fetchColumn()
@@ -135,12 +136,18 @@ $_activeNav       = $activeNav ?? '';
     <span class="sidebar-section-label">Management</span>
     <ul class="sidebar-nav">
       <li>
-        <a href="<?= APP_URL ?>/admin/users.php" class="<?= $_activeNav === 'users' ? 'active' : '' ?>">
-          <i data-lucide="users" class="nav-icon"></i>
+        <a href="<?= APP_URL ?>/admin/user_verification.php" class="<?= $_activeNav === 'user_verification' ? 'active' : '' ?>">
+          <i data-lucide="user-check" class="nav-icon"></i>
           <span>User Verification</span>
           <?php if ($_pendingUsers > 0): ?>
             <span class="nav-badge"><?= $_pendingUsers ?></span>
           <?php endif; ?>
+        </a>
+      </li>
+      <li>
+        <a href="<?= APP_URL ?>/admin/users.php" class="<?= $_activeNav === 'users' ? 'active' : '' ?>">
+          <i data-lucide="users" class="nav-icon"></i>
+          <span>All Users</span>
         </a>
       </li>
       <?php if (!$_isManager): ?>

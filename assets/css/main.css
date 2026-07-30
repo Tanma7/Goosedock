@@ -1,3 +1,4 @@
+@import url('responsive.css');
 /* ============================================================
    GooseDock — Main Stylesheet
    Palette: Navy #0f2d52 | Gold #c9a84c | White | Light-grey #f5f7fa
@@ -6,24 +7,24 @@
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
 :root {
-  --navy:      #0f2d52;
-  --navy-dark: #0a1f3a;
-  --gold:      #c9a84c;
-  --gold-lt:   #e8d08a;
+  --navy:      #1a1414;
+  --navy-dark: #2c6a54;
+  --gold:      #c0654a;
+  --gold-lt:   #d98c3a;
   --white:     #ffffff;
-  --bg:        #f5f7fa;
-  --card-bg:   #ffffff;
-  --border:    #dde3ec;
-  --text:      #1a2535;
-  --muted:     #6b7c93;
-  --success:   #1a7f4b;
-  --danger:    #c0392b;
-  --warning:   #d97706;
-  --info:      #1565c0;
-  --radius:    8px;
-  --shadow:    0 2px 12px rgba(15,45,82,.10);
-  --shadow-lg: 0 6px 28px rgba(15,45,82,.16);
-  --font:      'Segoe UI', system-ui, -apple-system, sans-serif;
+  --bg:        #FAF9F5;
+  --card-bg:   #faf5e8;
+  --border:    rgba(26,20,20,.12);
+  --text:      #1a1414;
+  --muted:     rgba(26,20,20,.6);
+  --success:   #4d6530;
+  --danger:    #2c6a54;
+  --warning:   #c0654a;
+  --info:      #2c6a54;
+  --radius:    0;
+  --shadow:    0 4px 14px rgba(0,0,0,.08), 0 1px 3px rgba(0,0,0,.05);
+  --shadow-lg: 0 12px 32px rgba(0,0,0,.12), 0 4px 8px rgba(0,0,0,.06);
+  --font:      'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
 }
 
 body {
@@ -46,7 +47,7 @@ a:hover { text-decoration: underline; color: var(--gold); }
   justify-content: space-between;
   height: 60px;
   position: sticky; top: 0; z-index: 100;
-  box-shadow: 0 2px 8px rgba(0,0,0,.25);
+  box-shadow: 0 2px 8px rgba(0,0,0,.08);
 }
 .navbar-brand { color: var(--white); font-size: 1.3rem; font-weight: 700; letter-spacing: 1px; }
 .navbar-brand span { color: var(--gold); }

@@ -77,291 +77,15 @@ if (empty($_SESSION['csrf_token'])) {
 }
 $csrfToken = $_SESSION['csrf_token'];
 
-$extraCss = <<<CSS
-/* ── Contact page ── */
-.contact-hero {
-  background: linear-gradient(135deg, var(--navy-dk) 0%, var(--navy) 55%, var(--navy-lt) 100%);
-  padding: var(--sp-10) 0 var(--sp-9);
-  color: var(--white);
-  text-align: center;
-  position: relative;
-  overflow: hidden;
-}
-.contact-hero::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: radial-gradient(ellipse 60% 50% at 50% 80%, rgba(46,117,182,.15) 0%, transparent 70%);
-  pointer-events: none;
-}
-.contact-hero .breadcrumb {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-2);
-  font-size: var(--text-sm);
-  color: rgba(255,255,255,.55);
-  margin-bottom: var(--sp-4);
-  text-transform: uppercase;
-  letter-spacing: .08em;
-}
-.contact-hero .breadcrumb a { color: var(--gold); }
-.contact-hero h1 {
-  font-size: var(--text-4xl);
-  color: var(--white);
-  margin-bottom: var(--sp-4);
-  line-height: 1.2;
-}
-.contact-hero h1 .highlight { color: var(--gold); }
-.contact-hero > .container > p {
-  font-size: var(--text-lg);
-  color: rgba(255,255,255,.75);
-  max-width: 520px;
-  margin: 0 auto;
-  line-height: 1.7;
-}
-
-/* ── Layout ── */
-.contact-grid {
-  display: grid;
-  grid-template-columns: 1fr 420px;
-  gap: var(--sp-8);
-  align-items: flex-start;
-}
-
-/* ── Form card ── */
-.contact-form-card {
-  background: var(--card-bg);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-md);
-  padding: var(--sp-8);
-}
-.contact-form-card h2 {
-  font-size: var(--text-2xl);
-  margin-bottom: var(--sp-2);
-}
-.contact-form-card > p {
-  font-size: var(--text-sm);
-  color: var(--muted);
-  margin-bottom: var(--sp-6);
-}
-
-.form-row {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: var(--sp-4);
-}
-.form-group { margin-bottom: var(--sp-5); }
-.form-group label {
-  display: block;
-  font-size: var(--text-sm);
-  font-weight: var(--fw-semibold);
-  color: var(--navy);
-  margin-bottom: var(--sp-2);
-}
-.form-group label .req { color: var(--danger); margin-left: 2px; }
-.form-control {
-  width: 100%;
-  padding: 10px 14px;
-  border: 1.5px solid var(--border);
-  border-radius: var(--radius);
-  font-size: var(--text-base);
-  color: var(--text);
-  background: var(--white);
-  transition: border-color var(--duration) var(--ease), box-shadow var(--duration) var(--ease);
-}
-.form-control:focus {
-  outline: none;
-  border-color: var(--navy);
-  box-shadow: 0 0 0 3px rgba(13,45,82,.10);
-}
-.form-control.invalid {
-  border-color: var(--danger);
-  box-shadow: 0 0 0 3px rgba(192,57,43,.08);
-}
-.form-control.valid { border-color: var(--success); }
-textarea.form-control { resize: vertical; min-height: 140px; line-height: 1.6; }
-select.form-control { cursor: pointer; }
-
-.field-error {
-  font-size: var(--text-xs);
-  color: var(--danger);
-  margin-top: var(--sp-1);
-  display: none;
-}
-.field-error.show { display: block; }
-
-.alert {
-  padding: var(--sp-4) var(--sp-5);
-  border-radius: var(--radius);
-  font-size: var(--text-base);
-  margin-bottom: var(--sp-5);
-  border-left: 4px solid;
-  display: flex;
-  align-items: flex-start;
-  gap: var(--sp-3);
-}
-.alert-success { background: var(--success-bg); border-color: var(--success); color: #065f3a; }
-.alert-danger  { background: var(--danger-bg);  border-color: var(--danger);  color: #7f1d1d; }
-
-/* ── Info sidebar ── */
-.contact-info-card {
-  background: var(--navy);
-  border-radius: var(--radius-lg);
-  padding: var(--sp-7);
-  color: var(--white);
-}
-.contact-info-card h3 {
-  color: var(--white);
-  font-size: var(--text-xl);
-  margin-bottom: var(--sp-6);
-}
-.info-item {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--sp-4);
-  margin-bottom: var(--sp-5);
-}
-.info-item:last-of-type { margin-bottom: 0; }
-.info-icon {
-  flex-shrink: 0;
-  width: 42px; height: 42px;
-  background: rgba(255,255,255,.10);
-  border-radius: var(--radius);
-  display: flex; align-items: center; justify-content: center;
-  font-size: 1rem;
-  color: var(--gold);
-}
-.info-text strong {
-  display: block;
-  font-size: var(--text-sm);
-  color: rgba(255,255,255,.50);
-  text-transform: uppercase;
-  letter-spacing: .06em;
-  margin-bottom: 2px;
-}
-.info-text span {
-  font-size: var(--text-base);
-  color: var(--white);
-  line-height: 1.4;
-}
-
-.info-divider {
-  border: none;
-  border-top: 1px solid rgba(255,255,255,.10);
-  margin: var(--sp-6) 0;
-}
-
-.social-row {
-  display: flex;
-  gap: var(--sp-3);
-  margin-top: var(--sp-2);
-}
-.social-btn {
-  width: 40px; height: 40px;
-  border-radius: var(--radius);
-  background: rgba(255,255,255,.08);
-  border: 1px solid rgba(255,255,255,.12);
-  display: flex; align-items: center; justify-content: center;
-  color: rgba(255,255,255,.70);
-  font-size: .95rem;
-  transition: all var(--duration) var(--ease);
-  text-decoration: none;
-}
-.social-btn:hover {
-  background: var(--gold);
-  color: var(--navy);
-  border-color: var(--gold);
-}
-
-.response-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-2);
-  background: rgba(27,122,62,.20);
-  border: 1px solid rgba(27,122,62,.30);
-  border-radius: var(--radius-full);
-  padding: 5px var(--sp-4);
-  font-size: var(--text-xs);
-  color: #86efac;
-  margin-top: var(--sp-5);
-  font-weight: var(--fw-semibold);
-}
-.response-badge::before {
-  content: '';
-  width: 7px; height: 7px;
-  background: #4ade80;
-  border-radius: var(--radius-full);
-  animation: pulse 1.8s infinite;
-}
-@keyframes pulse {
-  0%,100% { opacity: 1; transform: scale(1); }
-  50%      { opacity: .5; transform: scale(1.4); }
-}
-
-/* ── Use-case channels ── */
-.channels-section { background: var(--bg-lt); }
-.channels-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: var(--sp-5);
-}
-.channel-card {
-  background: var(--card-bg);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  padding: var(--sp-6);
-  text-align: center;
-  transition: box-shadow var(--duration) var(--ease), transform var(--duration) var(--ease);
-}
-.channel-card:hover {
-  box-shadow: var(--shadow);
-  transform: translateY(-3px);
-}
-.channel-icon {
-  width: 56px; height: 56px;
-  border-radius: var(--radius-full);
-  display: flex; align-items: center; justify-content: center;
-  font-size: 1.3rem;
-  margin: 0 auto var(--sp-4);
-}
-.channel-card:nth-child(1) .channel-icon { background: rgba(13,45,82,.08);  color: var(--navy); }
-.channel-card:nth-child(2) .channel-icon { background: rgba(232,160,32,.12); color: var(--gold-dk); }
-.channel-card:nth-child(3) .channel-icon { background: rgba(27,122,62,.10);  color: var(--success); }
-.channel-card h4 { font-size: var(--text-md); margin-bottom: var(--sp-2); }
-.channel-card p  { font-size: var(--text-sm); color: var(--muted); line-height: 1.65; margin-bottom: var(--sp-4); }
-.channel-card .channel-link {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-2);
-  font-size: var(--text-sm);
-  font-weight: var(--fw-semibold);
-  color: var(--navy);
-}
-.channel-card .channel-link:hover { color: var(--gold); }
-
-/* ── Responsive ── */
-@media (max-width: 1024px) {
-  .contact-grid { grid-template-columns: 1fr; }
-  .contact-info-card { order: -1; }
-  .info-items-row {
-    display: grid;
-    grid-template-columns: repeat(2, 1fr);
-    gap: var(--sp-4);
-  }
-  .info-item { margin-bottom: 0; }
-}
-@media (max-width: 768px) {
-  .contact-hero h1 { font-size: var(--text-3xl); }
-  .form-row        { grid-template-columns: 1fr; }
-  .channels-grid   { grid-template-columns: 1fr; }
-  .info-items-row  { grid-template-columns: 1fr; }
-}
-@media (max-width: 480px) {
-  .contact-form-card { padding: var(--sp-5); }
-}
-CSS;
+$extraCss = require __DIR__ . '/includes/contact-css.php';
 
 require_once __DIR__ . '/includes/header.php';
+?>
+<script>document.body.classList.add("has-public-rails");</script>
+<div class="gd-public-shell">
+<?php
+include __DIR__ . "/includes/public-left-rail.php";
+include __DIR__ . "/includes/public-right-rail.php";
 ?>
 
 <!-- ════════════════════════════════════════════════════════
@@ -369,57 +93,11 @@ require_once __DIR__ . '/includes/header.php';
 ═══════════════════════════════════════════════════════════ -->
 <section class="contact-hero">
   <div class="container">
-
-    <div class="breadcrumb">
-      <a href="<?= APP_URL ?>/home.php">Home</a>
-      <i class="fa-solid fa-chevron-right" style="font-size:.65em;opacity:.5"></i>
-      Contact
-    </div>
-
-    <h1>We're Here to <span class="highlight">Help</span></h1>
-
+    <span class="s-label"><i class="fa-solid fa-headset"></i> Get in Touch</span>
+    <h1>We're Here to <span>Help</span></h1>
     <p>
       Questions about a tender, bid, or your account? Want to explore Enterprise pricing? Drop us a message — we reply within one business day.
     </p>
-
-  </div>
-</section>
-
-<!-- ════════════════════════════════════════════════════════
-     CONTACT CHANNELS
-═══════════════════════════════════════════════════════════ -->
-<section class="section-xs channels-section">
-  <div class="container">
-    <div class="channels-grid">
-
-      <div class="channel-card">
-        <div class="channel-icon"><i class="fa-solid fa-headset"></i></div>
-        <h4>General Support</h4>
-        <p>Account issues, platform questions, bid disputes, or anything else — our support team handles it all.</p>
-        <a href="mailto:support@goosdock.in" class="channel-link">
-          <i class="fa-solid fa-envelope"></i> support@goosdock.in
-        </a>
-      </div>
-
-      <div class="channel-card">
-        <div class="channel-icon"><i class="fa-solid fa-building"></i></div>
-        <h4>Enterprise &amp; Partnerships</h4>
-        <p>Looking for custom commission rates, multi-user accounts, API access, or white-label options?</p>
-        <a href="mailto:enterprise@goosdock.in" class="channel-link">
-          <i class="fa-solid fa-envelope"></i> enterprise@goosdock.in
-        </a>
-      </div>
-
-      <div class="channel-card">
-        <div class="channel-icon"><i class="fa-solid fa-shield-halved"></i></div>
-        <h4>Security &amp; Trust</h4>
-        <p>Reporting a vulnerability, a fraudulent account, or a compliance concern? We take security seriously.</p>
-        <a href="mailto:trust@goosdock.in" class="channel-link">
-          <i class="fa-solid fa-envelope"></i> trust@goosdock.in
-        </a>
-      </div>
-
-    </div>
   </div>
 </section>
 
@@ -429,11 +107,45 @@ require_once __DIR__ . '/includes/header.php';
 <section class="section">
   <div class="container">
     <div class="contact-grid">
+      <!-- ── Info strip (top, charcoal, 4-col) ── -->
+      <div class="contact-info-card">
+        <div class="info-items-row">
+          <div class="info-item">
+            <div class="info-icon"><i class="fa-solid fa-envelope"></i></div>
+            <div class="info-text">
+              <strong>Email</strong>
+              <span>info@goosedock.com</span>
+            </div>
+          </div>
+          <div class="info-item">
+            <div class="info-icon"><i class="fa-solid fa-phone"></i></div>
+            <div class="info-text">
+              <strong>Phone</strong>
+              <span><a href="tel:+919202122430" style="color:inherit;text-decoration:none">+919993099947 </a></span>
+            </div>
+          </div>
+          <div class="info-item">
+            <div class="info-icon"><i class="fa-solid fa-clock"></i></div>
+            <div class="info-text">
+              <strong>Hours</strong>
+              <span>Mon–Sat · 9AM–7PM</span>
+            </div>
+          </div>
+          <div class="info-item">
+            <div class="info-icon"><i class="fa-brands fa-whatsapp"></i></div>
+            <div class="info-text">
+              <strong>WhatsApp</strong>
+              <span><a href="https://wa.me/919993099947" target="_blank" rel="noopener" style="color:inherit;text-decoration:none">+91 9993099947</a></span>
+            </div>
+          </div>
+        </div>
+      </div>
 
       <!-- ── Contact form ── -->
       <div class="contact-form-card">
-        <h2>Send Us a Message</h2>
-        <p>Fill in the form and we'll get back to you within one business day.</p>
+        <span class="form-eyebrow">Write to Us</span>
+        <h2>Send us a <em>message</em></h2>
+        <p>Fill in the form and we'll get back to you within one business day. Your message is treated confidentially.</p>
 
         <?php if ($formSuccess): ?>
         <div class="alert alert-success">
@@ -499,78 +211,16 @@ require_once __DIR__ . '/includes/header.php';
             <div class="field-error" id="messageErr">Message must be at least 20 characters.</div>
           </div>
 
-          <button type="submit" class="btn btn-gold btn-block" id="submitBtn">
-            <i class="fa-solid fa-paper-plane"></i> Send Message
-          </button>
-
-          <p style="font-size:var(--text-xs);color:var(--muted);text-align:center;margin-top:var(--sp-3)">
-            <i class="fa-solid fa-lock" style="color:var(--muted)"></i>
-            Your message is encrypted in transit and never shared with third parties.
-          </p>
+          <div class="form-footer">
+            <span class="secure-note">
+              <i class="fa-solid fa-lock-keyhole"></i>
+              Encrypted in transit · Never shared
+            </span>
+            <button type="submit" class="btn btn-primary" id="submitBtn">
+              <i class="fa-solid fa-paper-plane"></i> Send Message <i class="fa-solid fa-arrow-right"></i>
+            </button>
+          </div>
         </form>
-      </div>
-
-      <!-- ── Info sidebar ── -->
-      <div class="contact-info-card">
-        <h3>Contact Information</h3>
-
-        <div class="info-items-row">
-          <div class="info-item">
-            <div class="info-icon"><i class="fa-solid fa-envelope"></i></div>
-            <div class="info-text">
-              <strong>Email</strong>
-              <span>support@goosdock.in</span>
-            </div>
-          </div>
-
-          <div class="info-item">
-            <div class="info-icon"><i class="fa-solid fa-phone"></i></div>
-            <div class="info-text">
-              <strong>Phone</strong>
-              <span>+91 98765 00000</span>
-            </div>
-          </div>
-
-          <div class="info-item">
-            <div class="info-icon"><i class="fa-solid fa-clock"></i></div>
-            <div class="info-text">
-              <strong>Support Hours</strong>
-              <span>Mon – Sat, 9 AM – 7 PM IST</span>
-            </div>
-          </div>
-
-          <div class="info-item">
-            <div class="info-icon"><i class="fa-solid fa-location-dot"></i></div>
-            <div class="info-text">
-              <strong>Registered Office</strong>
-              <span>India</span>
-            </div>
-          </div>
-        </div>
-
-        <hr class="info-divider">
-
-        <p style="font-size:var(--text-sm);color:rgba(255,255,255,.55);margin-bottom:var(--sp-3)">
-          Follow us for platform updates and industry news
-        </p>
-        <div class="social-row">
-          <a href="#" class="social-btn" aria-label="LinkedIn"><i class="fa-brands fa-linkedin-in"></i></a>
-          <a href="#" class="social-btn" aria-label="Twitter / X"><i class="fa-brands fa-x-twitter"></i></a>
-          <a href="#" class="social-btn" aria-label="WhatsApp"><i class="fa-brands fa-whatsapp"></i></a>
-          <a href="#" class="social-btn" aria-label="Instagram"><i class="fa-brands fa-instagram"></i></a>
-        </div>
-
-        <div class="response-badge">
-          Avg. response time: under 4 hours
-        </div>
-
-        <hr class="info-divider">
-
-        <p style="font-size:var(--text-sm);color:rgba(255,255,255,.60);line-height:1.65">
-          <strong style="color:rgba(255,255,255,.85)">Built by SOLVETAA</strong><br>
-          Solutions &bull; Technology &bull; Aesthetics<br>
-          <span style="font-size:var(--text-xs);color:rgba(255,255,255,.40)">For partnership or licensing enquiries, email enterprise@goosdock.in</span>
-        </p>
       </div>
 
     </div>
@@ -634,6 +284,6 @@ $extraJs = <<<JS
   });
 })();
 JS;
-
-require_once __DIR__ . '/includes/footer.php';
 ?>
+</div>
+<?php require_once __DIR__ . '/includes/footer.php'; ?>

@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <!--
+    GooseDock Favicon — Tight crop, fills full viewBox for max size at small tab sizes
+    Forest green hexagonal G with coral goose body
+  -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%"   stop-color="#155c47"/>
+      <stop offset="60%"  stop-color="#0d5944"/>
+      <stop offset="100%" stop-color="#08402f"/>
+    </linearGradient>
+    <linearGradient id="coral" x1="0" y1="0" x2="0" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%"   stop-color="#E89074"/>
+      <stop offset="100%" stop-color="#D97757"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Forest green rounded background fills full canvas -->
+  <rect x="0" y="0" width="64" height="64" rx="14" fill="url(#bg)"/>
+
+  <!-- Top-edge subtle highlight -->
+  <rect x="2" y="2" width="60" height="2" rx="1" fill="rgba(255,255,255,.18)"/>
+
+  <!-- Big hexagonal G mark — fills most of the canvas -->
+  <path fill="#FAF9F5" fill-rule="evenodd"
+        d="M 32 6 L 54 20 L 54 44 L 32 58 L 10 44 L 10 20 Z
+           M 14 26 L 30 26 L 30 30 L 32 30 L 32 34 L 14 34 Z
+           M 32 36 L 50 36 L 50 44 L 36 44 L 36 40 L 32 40 Z"/>
+
+  <!-- Coral goose body sweeping over the G -->
+  <path d="M 18 18 Q 32 8 46 14 Q 50 18 44 22 Q 30 22 18 22 Z" fill="url(#coral)" opacity="0.95"/>
+
+  <!-- Coral head (circle) -->
+  <circle cx="44" cy="14" r="5" fill="#D97757"/>
+
+  <!-- Coral beak (small triangle) -->
+  <path d="M 49 14 L 56 13 L 49 16 Z" fill="#7a3018"/>
+
+  <!-- Eye -->
+  <circle cx="44" cy="13" r="1.6" fill="#1a0a04"/>
+  <circle cx="44.5" cy="12.5" r="0.6" fill="#fff"/>
+</svg>

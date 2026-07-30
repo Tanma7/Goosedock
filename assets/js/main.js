@@ -1,5 +1,5 @@
 /* ============================================================
-   SecureBid — main.js v2.0
+   GooseDock — main.js v2.0
    Global JS: Lucide icons, scroll reveal, stat counters,
               mobile sidebar, modal helpers, misc UI
    By SOLVETAA
@@ -21,6 +21,8 @@ document.addEventListener('DOMContentLoaded', function () {
     var sidebar   = document.querySelector('.sidebar');
     var overlay   = document.querySelector('.sidebar-overlay');
 
+    function isMobile() { return window.matchMedia('(max-width: 1024px)').matches; }
+
     function openSidebar() {
       if (sidebar)  sidebar.classList.add('open');
       if (overlay)  overlay.classList.add('open');
@@ -33,11 +35,35 @@ document.addEventListener('DOMContentLoaded', function () {
       document.body.style.overflow = '';
     }
 
-    if (toggleBtn) {
+    // Desktop collapse — persisted to localStorage
+    function applyCollapsedState() {
+      if (!sidebar) return;
+      var saved = localStorage.getItem('gd_sidebar_collapsed') === '1';
+      if (saved && !isMobile()) {
+        document.body.classList.add('sidebar-collapsed');
+      } else {
+        document.body.classList.remove('sidebar-collapsed');
+      }
+    }
+    applyCollapsedState();
+
+    function toggleCollapsed() {
+      var collapsed = document.body.classList.toggle('sidebar-collapsed');
+      localStorage.setItem('gd_sidebar_collapsed', collapsed ? '1' : '0');
+    }
+
+    if (toggleBtn && !toggleBtn.dataset.gdBound) {
+      toggleBtn.dataset.gdBound = '1';
       toggleBtn.addEventListener('click', function () {
-        sidebar && sidebar.classList.contains('open') ? closeSidebar() : openSidebar();
+        if (isMobile()) {
+          sidebar && sidebar.classList.contains('open') ? closeSidebar() : openSidebar();
+        } else {
+          toggleCollapsed();
+        }
       });
     }
+
+    window.addEventListener('resize', applyCollapsedState);
 
     if (overlay) {
       overlay.addEventListener('click', closeSidebar);
@@ -118,9 +144,9 @@ document.addEventListener('DOMContentLoaded', function () {
 })();
 
 /* ── 5. MODAL HELPERS ──────────────────────────────────────── */
-var SecureBid = window.SecureBid || {};
+var GooseDock = window.GooseDock || {};
 
-SecureBid.openModal = function (modalId) {
+GooseDock.openModal = function (modalId) {
   var backdrop = document.getElementById(modalId);
   if (!backdrop) return;
   backdrop.classList.add('open');
@@ -129,7 +155,7 @@ SecureBid.openModal = function (modalId) {
   if (typeof lucide !== 'undefined') lucide.createIcons();
 };
 
-SecureBid.closeModal = function (modalId) {
+GooseDock.closeModal = function (modalId) {
   var backdrop = document.getElementById(modalId);
   if (!backdrop) return;
   backdrop.classList.remove('open');
@@ -142,19 +168,19 @@ document.addEventListener('DOMContentLoaded', function () {
   document.querySelectorAll('[data-close-modal]').forEach(function (btn) {
     btn.addEventListener('click', function () {
       var target = btn.dataset.closeModal || btn.closest('.modal-backdrop').id;
-      SecureBid.closeModal(target);
+      GooseDock.closeModal(target);
     });
   });
 
   // Click outside modal box to close
   document.querySelectorAll('.modal-backdrop').forEach(function (backdrop) {
     backdrop.addEventListener('click', function (e) {
-      if (e.target === backdrop) SecureBid.closeModal(backdrop.id);
+      if (e.target === backdrop) GooseDock.closeModal(backdrop.id);
     });
   });
 });
 
-window.SecureBid = SecureBid;
+window.GooseDock = GooseDock;
 
 /* ── 6. FLASH MESSAGE AUTO-DISMISS ────────────────────────── */
 document.addEventListener('DOMContentLoaded', function () {
@@ -209,7 +235,7 @@ document.addEventListener('DOMContentLoaded', function () {
 });
 
 /* ── 10. MULTI-STEP FORM ───────────────────────────────────── */
-SecureBid.Stepper = (function () {
+GooseDock.Stepper = (function () {
   function init(formId) {
     var form     = document.getElementById(formId);
     if (!form) return;
@@ -269,3 +295,39 @@ document.addEventListener('DOMContentLoaded', function () {
     });
   });
 });
+
+/* ── 12. STICKY HEADER SCROLL SHADOW ───────────────────────── */
+/* Adds a "scrolled" class on the sticky header (.topbar on dashboards OR
+   .navbar on public/home pages) when the page is scrolled past ~8px.
+   CSS uses this to deepen the shadow + solidify the background.
+   Listens on both window AND .main-content (some pages scroll inside it). */
+(function () {
+  function bindScrollShadow() {
+    var topbar = document.querySelector('.topbar');
+    var navbar = document.querySelector('.navbar');
+    if (!topbar && !navbar) return;
+
+    var mc = document.querySelector('.main-content');
+    var scrollers = [window];
+    if (mc) scrollers.push(mc);
+
+    function update() {
+      var y = window.scrollY || document.documentElement.scrollTop || 0;
+      var mcY = mc ? mc.scrollTop : 0;
+      var scrolled = y > 8 || mcY > 8;
+      if (topbar) topbar.classList.toggle('gd-topbar-scrolled', scrolled);
+      if (navbar) navbar.classList.toggle('gd-navbar-scrolled', scrolled);
+    }
+
+    scrollers.forEach(function (s) {
+      s.addEventListener('scroll', update, { passive: true });
+    });
+    update();
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', bindScrollShadow);
+  } else {
+    bindScrollShadow();
+  }
+})();

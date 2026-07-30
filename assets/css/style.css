@@ -1,5 +1,5 @@
 /* ============================================================
-   SecureBid — Design System v2.0
+   GooseDock — Design System v2.0
    Stack: PHP 8 + MySQL + Vanilla JS
    By SOLVETAA
    ============================================================ */
@@ -13,7 +13,7 @@
   --primary-light:    #1A4A7A;
   --primary-lighter:  #EEF4FA;
   --secondary:        #2E75B6;
-  --accent:           #E8A020;
+  --accent:           #c0654a;
   --accent-light:     #FEF3E2;
   --success:          #1B7A3E;
   --success-light:    #EDF7F1;
@@ -438,7 +438,7 @@ h1, h2, h3, h4, h5, h6 {
 .plan-chip.premium {
   background: var(--accent-light);
   color: var(--warning);
-  border: 1px solid rgba(232,160,32,.3);
+  border: 1px solid rgba(192,101,74,.3);
 }
 
 .mobile-menu-btn {
@@ -790,7 +790,7 @@ table.data-table {
 
 .btn-accent:hover {
   background: #d4910e;
-  box-shadow: 0 4px 12px rgba(232,160,32,.35);
+  box-shadow: 0 4px 12px rgba(192,101,74,.35);
   transform: translateY(-1px);
 }
 
@@ -1266,7 +1266,7 @@ textarea.form-control { resize: vertical; min-height: 100px; }
 /* ── 16. PREMIUM LOCK ──────────────────────────────────────── */
 .premium-lock-card {
   background: linear-gradient(135deg, #FEF3E2 0%, #FFF8EC 100%);
-  border: 1.5px solid rgba(232,160,32,.3);
+  border: 1.5px solid rgba(192,101,74,.3);
   border-radius: var(--radius-lg);
   padding: var(--space-5) var(--space-6);
   display: flex;
@@ -1298,9 +1298,9 @@ textarea.form-control { resize: vertical; min-height: 100px; }
 
 .premium-shimmer {
   background: linear-gradient(90deg,
-    rgba(232,160,32,.05) 25%,
-    rgba(232,160,32,.15) 50%,
-    rgba(232,160,32,.05) 75%);
+    rgba(192,101,74,.05) 25%,
+    rgba(192,101,74,.15) 50%,
+    rgba(192,101,74,.05) 75%);
   background-size: 200% auto;
   animation: shimmer 2.5s linear infinite;
 }
